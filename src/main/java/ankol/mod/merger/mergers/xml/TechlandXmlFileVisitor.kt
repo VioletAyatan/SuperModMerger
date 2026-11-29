@@ -23,10 +23,10 @@ class TechlandXmlFileVisitor(val tokenStream: CommonTokenStream) : TechlandXMLPa
 
         /**
          * 优先级属性名称列表 - 用于识别元素的主要标识符
+         *
+         * `n` 对应消光1的 `<prop n="名称" v="值"/>`，放在最后，不影响已有属性的优先级
          */
-        private val PRIORITY_ATTRIBUTE_NAMES = arrayOf(
-            "id", "uid", "name", "key", "Name", "type", "property_id", "class"
-        )
+        private val PRIORITY_ATTRIBUTE_NAMES = arrayOf("id", "uid", "name", "key", "Name", "type", "property_id", "class", "n")
     }
 
     /**
@@ -97,19 +97,19 @@ class TechlandXmlFileVisitor(val tokenStream: CommonTokenStream) : TechlandXMLPa
         // 按属性名排序以保证一致性
         val sb = StringBuilder()
         attributes.stream()
-            .sorted(Comparator.comparing<TechlandXMLParser.AttributeContext, String>(Function { a: TechlandXMLParser.AttributeContext ->
+            .sorted(Comparator.comparing(Function { a: TechlandXMLParser.AttributeContext ->
                 a.Name().text
             }))
             .forEach { attr: TechlandXMLParser.AttributeContext ->
                 val attrName = attr.Name().text
                 var value = attr.STRING().text
                 value = value.replace("^\"|\"$|^'|'$".toRegex(), "")
-                if (!sb.isEmpty()) {
+                if (sb.isNotEmpty()) {
                     sb.append(",")
                 }
                 sb.append(attrName).append("=").append(value)
             }
-        return if (!sb.isEmpty()) sb.toString() else null
+        return if (sb.isNotEmpty()) sb.toString() else null
     }
 
     /**
