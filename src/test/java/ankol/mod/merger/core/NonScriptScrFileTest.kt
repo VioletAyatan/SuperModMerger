@@ -8,8 +8,6 @@ import ankol.mod.merger.domain.MergeContext
 import ankol.mod.merger.domain.MergingModInfo
 import ankol.mod.merger.mergers.ConflictRecord
 import ankol.mod.merger.mergers.DeletionRecord
-import ankol.mod.merger.mergers.MergerFactory
-import ankol.mod.merger.mergers.json.TechlandJsonFileMerger
 import ankol.mod.merger.mergers.scr.TechlandScrFileMerger
 import ankol.mod.merger.tools.ErrorReporter
 import ankol.mod.merger.tools.TextCodec
@@ -26,11 +24,11 @@ import java.util.zip.ZipOutputStream
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /**
  * 扩展名是 scr 类、内容却不是普通 UTF-8 脚本的文件：UTF-16 编码、JSON 内容、二进制内容。
+ * 扩展名是 .scr 的一律按 scr 处理，内容是 JSON 的和其他原版解析不了的文件一样交给用户选。
  * 全部用手写的片段，不用游戏原文件。
  */
 class NonScriptScrFileTest {
@@ -76,15 +74,6 @@ class NonScriptScrFileTest {
         val broken = byteArrayOf('a'.code.toByte(), 0xC3.toByte(), 0x28)
         assertFailsWith<CharacterCodingException> { TextCodec.decode(broken) }
         assertEquals("a�(", TextCodec.decode(broken, strict = false).text)
-    }
-
-    @Test
-    fun scrFileWithJsonContentUsesTheJsonMerger() {
-        val context = MergeContext(BaseModManager(tempDir().also { writeZip(it.resolve("data0.pak"), mapOf("x.scr" to "x()".toByteArray())) }), AcceptMod)
-        assertIs<TechlandJsonFileMerger>(MergerFactory.getMerger("game_config.scr", context, "\n  {\"a\": 1}"))
-        assertIs<TechlandJsonFileMerger>(MergerFactory.getMerger("prototypes.scr", context, "[1, 2]"))
-        assertIs<TechlandScrFileMerger>(MergerFactory.getMerger("inventory.scr", context, "Item(\"a\") {}"))
-        assertIs<TechlandScrFileMerger>(MergerFactory.getMerger("inventory.scr", context))
     }
 
     @Test
@@ -136,7 +125,7 @@ class NonScriptScrFileTest {
     }
 
     @Test
-    fun engineMergesUtf16AndJsonContentAndHandsUnparsableVanillaToTheUser() {
+    fun engineMergesUtf16AndHandsUnparsableVanillaToTheUser() {
         val root = tempDir()
         val gameDir = root.resolve("game").also { Files.createDirectories(it) }
         val icons = "scripts/probe/icons_probe.scr"
@@ -189,12 +178,10 @@ class NonScriptScrFileTest {
             assertTrue(iconsOut.text.contains("Icon(\"a\", 10)"), iconsOut.text)
             assertTrue(iconsOut.text.contains("Icon(\"b\", 20)"), iconsOut.text)
 
-            val configOut = bytes(config).toString(Charsets.UTF_8)
-            assertTrue(configOut.contains("\"a\": 10"), configOut)
-            assertTrue(configOut.contains("\"c\": 3"), configOut)
+            assertTrue(bytes(config).toString(Charsets.UTF_8).contains("\"c\": 3"), "交给用户选时测试里选最后一个 MOD")
 
             assertContentEquals(byteArrayOf(0x01, 0x00, 0x7F, 0x00, 0x12), bytes(hooks))
         }
-        assertEquals(listOf(hooks), chosenAssets, "只有原版本身解析不了的文件交给用户选")
+        assertEquals(listOf(config, hooks), chosenAssets.sorted(), "原版本身按 scr 解析不了的文件（JSON 内容、二进制）交给用户选")
     }
 }

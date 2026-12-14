@@ -150,7 +150,7 @@ class FileMergerEngine(
                 val vanillaFileContent = baseModManager.extractFileContent(relPath)
                 if (vanillaFileContent != null) {
                     val context = MergeContext(baseModManager, conflictStrategy, deletionPolicy = deletionPolicy)
-                    val merger = MergerFactory.getMerger(relPath, context, vanillaFileContent)
+                    val merger = MergerFactory.getMerger(relPath, context)
                         ?.takeIf { it.countSyntaxErrors(vanillaFileContent) == 0 } // 原版本身解析不了时直接用 MOD 文件
 
                     if (merger != null) {
@@ -211,8 +211,7 @@ class FileMergerEngine(
 
         val context = MergeContext(baseModManager, conflictStrategy, deletionPolicy = deletionPolicy)
         val vanillaFileContent: String? = if (baseModManager.isLoaded) baseModManager.extractFileContent(relPath) else null
-        // Get the appropriate merger; the content decides too (some .scr files are really JSON)
-        val merger = MergerFactory.getMerger(relPath, context, vanillaFileContent ?: fileSources.first().getContent())
+        val merger = MergerFactory.getMerger(relPath, context) // Get the appropriate merger
 
         // Unsupported file types, let user choose which file to use
         if (merger == null) {
@@ -220,7 +219,7 @@ class FileMergerEngine(
             return
         }
 
-        // 原版文件本身就解析不了（二进制、YAML 等），没法做三方合并，也让用户选
+        // 原版文件本身就解析不了（二进制、YAML、JSON 等写成 .scr 的文件），没法做三方合并，也让用户选
         if (vanillaFileContent != null && merger.countSyntaxErrors(vanillaFileContent) > 0) {
             colorPrinter.warning(t("ENGINE_VANILLA_UNPARSABLE", relPath))
             ErrorReporter.addErrorReport(

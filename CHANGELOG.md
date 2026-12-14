@@ -2,9 +2,8 @@
 
 ## 1.7.2-SNAPSHOT
 
-- 扩展名是 .scr、内容其实是 JSON 的原版文件（如 `scripts/gameconfig/game_config.scr`）改用 JSON 合并，不再整篇报语法错误
 - 带 BOM 的 UTF-16 文件（如 `panel/icons_*.scr`）按 BOM 解码，合并结果按原版文件的编码写回；带 BOM 的 UTF-8 文件同样保留 BOM
-- 原版文件本身就解析不了时（二进制、YAML、普通列表等扩展名是 .scr 的文件）不再做智能合并，改为让用户选用哪个 MOD 的版本，并在错误报告里说明
+- 原版文件本身就解析不了时（二进制、YAML、JSON、普通列表等写成 .scr 的文件，一律按扩展名走 scr 解析）不再做智能合并，改为让用户选用哪个 MOD 的版本，并在错误报告里说明
 - 词法错误（无法识别的字符）也会写进错误报告，不再只能看到它连带出来的语法错误
 - scr 语法支持在 sub 函数体里写 `export` 声明（如 `gen_md_cor_90_shps.scr`）；未闭合的块注释和 MOD 作者自己写错的语法不做兼容，照常报告
 - 一个 MOD 压缩包里带多个 pak（如 Throwing Knife Overhaul 的 dataSET1/2/3）且里面有相同路径的文件时，不再静默只用最后解压的那一套：
