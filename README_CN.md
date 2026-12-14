@@ -86,3 +86,8 @@ SuperModMerger.exe -m mods -b source/data0.pak -o source/data7.pak
 
 合并后的mod会输出到source目录下的data7.pak文件。**注意，如果当前目录已经存在data7.pak，工具会把旧的覆盖掉！**
 
+### 🤝 贡献者
+
+感谢以下贡献者对本项目的帮助：
+
+- **[Crinlorite](https://github.com/Crinlorite)**：发现并修复《消逝的光芒 1》文件合并时的静默丢失问题（XML `n` 属性、重复的兄弟元素与函数块），提供了大量测试用例；重复节点合并的思路在此基础上调整为现在的 diff3 实现（[#39](https://github.com/VioletAyatan/SuperModMerger/pull/39)）。

@@ -82,3 +82,9 @@ SuperModMerger.exe -m mods -b source/data0.pak -o source/data7.pak
 #### 3. View Results
 
 The merged mod will be output to the data7.pak file in the source directory. Note: if you already have a data7.pak file, this tool will overwrite it.
+
+### 🤝 Contributors
+
+Thanks to the following contributors for their help:
+
+- **[Crinlorite](https://github.com/Crinlorite)**: found and fixed silent losses when merging Dying Light 1 files (the XML `n` attribute, repeated sibling elements and function blocks) and contributed many test cases; the merging of repeated nodes was then reworked from this idea into the current diff3 implementation ([#39](https://github.com/VioletAyatan/SuperModMerger/pull/39)).
