@@ -10,7 +10,6 @@ import ankol.mod.merger.mergers.ConflictRecord
 import ankol.mod.merger.mergers.DeletionRecord
 import ankol.mod.merger.tools.Tools
 import org.junit.After
-import org.junit.Ignore
 import org.junit.Test
 import java.nio.file.Files
 import java.nio.file.Path
@@ -610,7 +609,6 @@ class ScrBlockHeaderMergeTest {
      * 这类块目前按出现顺序配对，中间插入会让后面的块错位，要按内容配对（PR #39 的 RepeatedSiblingAligner）后才能通过。
      * 只比较去掉空白后的结果：新增块的插入缩进由插入逻辑决定，不属于块头比较。
      */
-    @Ignore("同首参家族中间插入后按顺序配对会错位，待按内容配对后启用")
     @Test
     fun headerChangeAfterABlockInsertedInTheMiddleOfAFamily() {
         val insert = edit(

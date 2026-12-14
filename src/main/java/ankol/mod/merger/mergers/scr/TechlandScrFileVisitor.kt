@@ -9,7 +9,6 @@ import ankol.mod.merger.mergers.scr.node.ScrFunCallNode
 import ankol.mod.merger.mergers.scr.node.ScrLeafNode
 import org.antlr.v4.runtime.ParserRuleContext
 import org.antlr.v4.runtime.TokenStream
-import org.antlr.v4.runtime.misc.Interval
 import java.util.*
 
 /**
@@ -162,7 +161,8 @@ class TechlandScrFileVisitor(private val tokenStream: TokenStream) : TechlandScr
             tokenStream = tokenStream,
             nodeType = ScrNodeType.FUN_BLOCK,
             name = funcName,
-            arguments = argsList
+            arguments = argsList,
+            headerStopTokenIndex = ctx.RParen().symbol.tokenIndex
         )
         this.currentContainerNode = funBlockContainer
         visitFunctionBlockContent(funBlockContainer, ctx.functionBlock())
@@ -236,12 +236,13 @@ class TechlandScrFileVisitor(private val tokenStream: TokenStream) : TechlandScr
      * 预处理指令调用
      */
     override fun visitDirectiveCall(ctx: DirectiveCallContext): BaseTreeNode {
-        // 处理预处理指令调用，例如: !define MAX_SPEED 10
+        // 处理预处理指令调用，例如: !define(MAX_SPEED, 10)
+        // 签名只取指令名和第一个参数（通常是被定义的名字或包含的文件），其余参数是会被 MOD 修改的值
         val directiveName = ctx.Id().text
-        val valueList = ctx.valueList()
-        var signature = "$DIRECTIVE:$directiveName:"
-        if (valueList != null) {
-            signature += ":" + valueList.getText()
+        val firstArgument = getValueList(ctx.valueList()).firstOrNull()?.text
+        var signature = "$DIRECTIVE:$directiveName"
+        if (firstArgument != null) {
+            signature += ":$firstArgument"
         }
         return ScrLeafNode(
             signature = signature,
@@ -324,11 +325,9 @@ class TechlandScrFileVisitor(private val tokenStream: TokenStream) : TechlandScr
      * use语句
      */
     override fun visitUseDecl(ctx: UseDeclContext): BaseTreeNode {
+        // 签名只取被引用的名字，括号里的参数（如 weight = 1.0）是会被 MOD 修改的值；同名的 use 按家族对齐
         val name = ctx.Id().text
-        var signature = "$USE:$name"
-        if (ctx.valueList() != null) {
-            signature += ":${getFullText(ctx.valueList())}"
-        }
+        val signature = "$USE:$name"
 
         return ScrLeafNode(
             signature = signature,
@@ -625,17 +624,6 @@ class TechlandScrFileVisitor(private val tokenStream: TokenStream) : TechlandScr
      */
     private fun getStopTokenIndex(ctx: ParserRuleContext): Int {
         return ctx.stop.tokenIndex
-    }
-
-    /**
-     * 关键工具方法：获取 Context 对应的原始文本（包含空格、注释等）
-     */
-    private fun getFullText(ctx: ParserRuleContext): String {
-        if (ctx.start == null || ctx.stop == null) return ""
-        val a = ctx.start.startIndex
-        val b = ctx.stop.stopIndex
-        // 这里的 input 是 CharStream，能拿到最原始的字符流
-        return ctx.start.inputStream.getText(Interval(a, b)).replace("\\s".toRegex(), "")
     }
 
     /** 去掉字符串字面量两侧的引号 */

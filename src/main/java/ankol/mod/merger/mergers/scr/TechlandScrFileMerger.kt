@@ -11,6 +11,7 @@ import ankol.mod.merger.domain.ParsedResult
 import ankol.mod.merger.exception.BusinessException
 import ankol.mod.merger.mergers.*
 import ankol.mod.merger.mergers.scr.node.AbstractScrNode
+import ankol.mod.merger.mergers.scr.node.ScrBlockHeaderNode
 import ankol.mod.merger.mergers.scr.node.ScrContainerNode
 import ankol.mod.merger.mergers.scr.node.ScrFunCallNode
 import ankol.mod.merger.rules.DeletionTarget
@@ -24,6 +25,13 @@ import org.antlr.v4.runtime.TokenStreamRewriter
 import java.util.IdentityHashMap
 
 class TechlandScrFileMerger(context: MergeContext) : AbstractFileMerger(context) {
+    companion object {
+        /**
+         * 函数块块头在冲突记录、来源记录中的键后缀
+         */
+        private const val HEADER_KEY_SUFFIX = "(header)"
+    }
+
     private val log = logger()
 
     /**
@@ -39,6 +47,11 @@ class TechlandScrFileMerger(context: MergeContext) : AbstractFileMerger(context)
     private val insertOperations = arrayListOf<InsertOperation>()
 
     private val deletionRecords = arrayListOf<DeletionRecord>()
+
+    /**
+     * 累积文件使用的换行符，新增节点的文本沿用它，避免在 CRLF 文件里混进单独的 LF
+     */
+    private var lineSeparator = "\n"
 
     /** 规则为 ASK、等待用户确认的删除 */
     private val pendingDeletions = arrayListOf<PendingDeletion>()
@@ -77,7 +90,9 @@ class TechlandScrFileMerger(context: MergeContext) : AbstractFileMerger(context)
                 vanillaRootNode = parsedResult.astNode
             }
             // 解析base和mod文件，保留TokenStream
-            val accumulatedResult = parseContent(accumulatedFile.getContent())
+            val accumulatedContent = accumulatedFile.getContent()
+            lineSeparator = if (accumulatedContent.contains("\r\n")) "\r\n" else "\n"
+            val accumulatedResult = parseContent(accumulatedContent)
             val incomingModResult = parseContent(incomingModFile.getContent())
             val accumulatedRoot = accumulatedResult.astNode
             val incomingModRoot = incomingModResult.astNode
@@ -152,8 +167,9 @@ class TechlandScrFileMerger(context: MergeContext) : AbstractFileMerger(context)
                     }
                 } else {
                     previousSiblingInBase = accumulatedNode // 更新前一个兄弟节点
-                    //容器节点，递归对比
+                    //容器节点，先比较函数块块头，再递归对比块内语句
                     if (accumulatedNode is ScrContainerNode && incomingModNode is ScrContainerNode) {
+                        compareHeader(vanillaNode as? ScrContainerNode, accumulatedNode, incomingModNode, signature, containerPath)
                         deepCompare(
                             vanillaNode as? ScrContainerNode,
                             accumulatedNode,
@@ -212,6 +228,31 @@ class TechlandScrFileMerger(context: MergeContext) : AbstractFileMerger(context)
     }
 
     /**
+     * 比较函数块的块头（函数名到右括号）。签名只含函数名和第一个参数，其余参数在这里按三方规则比较：
+     * 只有一方改了就采用，两边改成不同的值就询问用户。块头作为独立节点替换，不影响块内语句的合并。
+     *
+     * @param vanillaBlock 原版中的函数块，没有时为 null
+     * @param accumulatedBlock 累积结果中的函数块
+     * @param incomingBlock 当前 MOD 中的函数块
+     * @param signature 函数块在容器中的键
+     * @param containerPath 所在容器的路径
+     */
+    private fun compareHeader(
+        vanillaBlock: ScrContainerNode?,
+        accumulatedBlock: ScrContainerNode,
+        incomingBlock: ScrContainerNode,
+        signature: String,
+        containerPath: String
+    ) {
+        val accumulatedHeader = accumulatedBlock.header ?: return
+        val incomingHeader = incomingBlock.header ?: return
+        if (accumulatedHeader.arguments == incomingHeader.arguments) {
+            return
+        }
+        compareChanged(vanillaBlock?.header, accumulatedHeader, incomingHeader, "$signature$HEADER_KEY_SUFFIX", containerPath)
+    }
+
+    /**
      * 冲突解决后，记录被采用的 MOD 内容的来源
      */
     private fun recordSources() {
@@ -230,7 +271,7 @@ class TechlandScrFileMerger(context: MergeContext) : AbstractFileMerger(context)
         if (range.mode == FamilyDiff3.RangeMode.KEEP_ACCUMULATED) {
             return
         }
-        val separator = "\n" + leadingIndent(range.accumulated.first())
+        val separator = lineSeparator + leadingIndent(range.accumulated.first())
         val record = ConflictRecord(
             context.currentFileName,
             context.accumulatedModName,
@@ -408,7 +449,7 @@ class TechlandScrFileMerger(context: MergeContext) : AbstractFileMerger(context)
                 groupedInserts.getOrPut(op.tokenIndex) { StringBuilder() }.append(op.content)
             } else {
                 //有兄弟节点的话，插在兄弟节点后面
-                rewriter.insertAfter(op.previousSibling.stopTokenIndex, "  ${op.content}")
+                rewriter.insertAfter(op.previousSibling.stopTokenIndex, op.content)
             }
         }
         for ([tokenIndex, content] in groupedInserts) {
@@ -457,7 +498,10 @@ class TechlandScrFileMerger(context: MergeContext) : AbstractFileMerger(context)
         }
 
         // 对比节点内容
-        return if (incomingModNode is ScrFunCallNode && originalNode is ScrFunCallNode) {
+        return if (incomingModNode is ScrBlockHeaderNode && originalNode is ScrBlockHeaderNode) {
+            // 函数块块头，对比参数
+            incomingModNode.arguments == originalNode.arguments
+        } else if (incomingModNode is ScrFunCallNode && originalNode is ScrFunCallNode) {
             // 函数调用节点，对比参数
             incomingModNode.arguments == originalNode.arguments
         } else {
@@ -478,6 +522,7 @@ class TechlandScrFileMerger(context: MergeContext) : AbstractFileMerger(context)
         }
 
         var newContent: String
+        val newLine = lineSeparator
 
         // 选择合适的插入位置
         val insertPos = when (nodeType) {
@@ -485,9 +530,9 @@ class TechlandScrFileMerger(context: MergeContext) : AbstractFileMerger(context)
                 // import语句需要插入在文件最顶上
                 val [position, afterNode] = findInsertPositionForImport(accumulatedContainer)
                 newContent = if (afterNode || previousSiblingInBase != null) {
-                    "\n${incomingModNode.sourceText}"
+                    "$newLine${incomingModNode.sourceText}"
                 } else {
-                    "${incomingModNode.sourceText}\n"
+                    "${incomingModNode.sourceText}$newLine"
                 }
                 position
             }
@@ -496,9 +541,9 @@ class TechlandScrFileMerger(context: MergeContext) : AbstractFileMerger(context)
                 // sub 插入到最后一个 import 之后、第一个 sub 之前
                 val [position, afterNode] = findInsertPositionForSub(accumulatedContainer)
                 newContent = if (afterNode) {
-                    "\n${incomingModNode.sourceText}"
+                    "$newLine${incomingModNode.sourceText}"
                 } else {
-                    "${incomingModNode.sourceText}\n"
+                    "${incomingModNode.sourceText}$newLine"
                 }
                 insertOperations.add(InsertOperation(position, newContent, null, nodeType))
                 return
@@ -506,14 +551,18 @@ class TechlandScrFileMerger(context: MergeContext) : AbstractFileMerger(context)
 
             NodeType.DEFAULT -> {
                 val firstChild = accumulatedContainer.childrens.values.firstOrNull()
-                if (previousSiblingInBase == null && firstChild != null) {
+                if (previousSiblingInBase != null) {
+                    // 插在前驱兄弟节点后面，另起一行并沿用它的缩进
+                    newContent = "$newLine${leadingIndent(previousSiblingInBase)}${incomingModNode.sourceText}"
+                    accumulatedContainer.stopTokenIndex
+                } else if (firstChild != null) {
                     // 没有前驱兄弟节点时插在容器第一个子节点之前，沿用它的缩进
                     val indent = leadingIndent(firstChild)
-                    newContent = "${incomingModNode.sourceText}\n$indent"
+                    newContent = "${incomingModNode.sourceText}$newLine$indent"
                     firstChild.startTokenIndex
                 } else {
-                    // 其他节点直接插在容器的 '}' 之前
-                    newContent = "\n   ${incomingModNode.sourceText}"
+                    // 空容器：插在 '}' 之前，比容器多缩进一级
+                    newContent = "$newLine${leadingIndent(accumulatedContainer)}    ${incomingModNode.sourceText}"
                     accumulatedContainer.stopTokenIndex
                 }
             }
@@ -595,6 +644,13 @@ class TechlandScrFileMerger(context: MergeContext) : AbstractFileMerger(context)
         )
     }
 
+    /**
+     * 比较两段原文，忽略字符串字面量以外的空白；字符串里的空白是内容的一部分，要比较
+     *
+     * @param a 第一段原文
+     * @param b 第二段原文
+     * @return 去掉字符串外的空白后是否相同
+     */
     private fun equalsTrimmed(a: String?, b: String?): Boolean {
         // 快路径：同一引用或 equals（完全一致时直接返回，避免扫描）
         if (a == b) {
@@ -608,28 +664,39 @@ class TechlandScrFileMerger(context: MergeContext) : AbstractFileMerger(context)
         var bi = 0
         val alen = a.length
         val blen = b.length
+        // 两边逐字符相同，字符串字面量的状态也相同，只需记一份
+        var inString = false
+        var escaped = false
 
         while (true) {
-            // 跳过 a 的所有空白
-            while (ai < alen && Character.isWhitespace(a[ai])) {
-                ai++
-            }
-            // 跳过 b 的所有空白
-            while (bi < blen && Character.isWhitespace(b[bi])) {
-                bi++
+            if (!inString) {
+                // 字符串外的空白不参与比较
+                while (ai < alen && Character.isWhitespace(a[ai])) {
+                    ai++
+                }
+                while (bi < blen && Character.isWhitespace(b[bi])) {
+                    bi++
+                }
             }
 
-            // 两边都到尾了 -> 相等
             if (ai >= alen || bi >= blen) {
-                // 需要确保剩余部分也都是空白
-                while (ai < alen && Character.isWhitespace(a[ai])) ai++
-                while (bi < blen && Character.isWhitespace(b[bi])) bi++
                 return ai >= alen && bi >= blen
             }
 
-            // 比较当前非空白字符
-            if (a[ai] != b[bi]) {
+            val char = a[ai]
+            if (char != b[bi]) {
                 return false
+            }
+            if (inString) {
+                if (escaped) {
+                    escaped = false
+                } else if (char == '\\') {
+                    escaped = true
+                } else if (char == '"') {
+                    inString = false
+                }
+            } else if (char == '"') {
+                inString = true
             }
             ai++
             bi++

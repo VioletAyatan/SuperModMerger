@@ -233,17 +233,29 @@ class RealDataRegressionTest {
      */
     private fun regressionsAgainst(baseline: File, outcomes: List<Outcome>): List<String> {
         val pattern = Regex("\"phase\":\"([^\"]*)\",\"file\":\"((?:[^\"\\\\]|\\\\.)*)\",\"case\":\"((?:[^\"\\\\]|\\\\.)*)\",\"ok\":(true|false|null)")
+        // 同一文件里可能生成同名用例，按「第几次出现」区分，避免同名用例互相顶替
+        val baselineOccurrences = HashMap<String, Int>()
         val passedBefore = HashSet<String>()
         baseline.forEachLine { line: String ->
             val match = pattern.find(line)
-            if (match != null && match.groupValues[4] == "true") {
-                passedBefore += match.groupValues[1] + "|" + match.groupValues[2] + "|" + match.groupValues[3]
+            if (match != null) {
+                val key = match.groupValues[1] + "|" + match.groupValues[2] + "|" + match.groupValues[3]
+                val occurrence = baselineOccurrences.merge(key, 1, Int::plus)!!
+                if (match.groupValues[4] == "true") {
+                    passedBefore += "$key#$occurrence"
+                }
             }
         }
-        return outcomes
-            .filter { outcome: Outcome -> outcome.ok != true }
-            .map { outcome: Outcome -> outcome.phase + "|" + escape(outcome.file) + "|" + escape(outcome.case) }
-            .filter { key: String -> key in passedBefore }
+        val occurrences = HashMap<String, Int>()
+        val regressions = ArrayList<String>()
+        for (outcome in outcomes) {
+            val key = outcome.phase + "|" + escape(outcome.file) + "|" + escape(outcome.case)
+            val occurrence = occurrences.merge(key, 1, Int::plus)!!
+            if (outcome.ok != true && "$key#$occurrence" in passedBefore) {
+                regressions += "$key#$occurrence"
+            }
+        }
+        return regressions
     }
 
     /**
