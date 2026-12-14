@@ -1,0 +1,129 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/VioletAyatan/SuperModMerger/merge-rules.schema.json",
+  "title": "SuperModMerger 合并规则",
+  "description": "SuperModMerger 的合并规则配置（merge-rules.json）。\n\n规则来源按优先级从低到高：\n1. 内置规则：随程序打包的 rules/merge-rules.json；\n2. 外部规则：命令行 -r 指定的文件，未指定时为工具运行目录下的 merge-rules.json（不存在则只使用内置规则）。\n\n叠加方式：规则列表按「内置在前、外部在后」拼接，匹配时后面的规则覆盖前面的规则；外部配置的 defaultAction 覆盖内置配置。\n\n文件允许 // 注释和末尾逗号。",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "description": "本 schema 的路径，供编辑器提供提示和校验，程序会忽略这个字段。",
+      "type": "string"
+    },
+    "scr": {
+      "description": "节点规则。名称沿用历史上的 scr，实际同时作用于 scr 类文件和 XML 文件。",
+      "$ref": "#/definitions/scrRules"
+    }
+  },
+  "definitions": {
+    "action": {
+      "description": "规则命中后的动作（不区分大小写）：\n- DELETE：采纳 MOD 的删除意图，真正删除该节点；\n- RESTORE：视为 MOD 基于旧版本制作导致的缺失，自动补回该节点；\n- ASK：询问用户。",
+      "type": "string",
+      "enum": ["DELETE", "RESTORE", "ASK"],
+      "enumDescriptions": [
+        "采纳 MOD 的删除意图，真正删除该节点",
+        "视为 MOD 版本过旧导致的缺失，自动补回该节点",
+        "询问用户"
+      ]
+    },
+    "scrRules": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "deletion": {
+          "description": "节点删除规则：决定 MOD 中缺失、但原版里有的节点是真删除、自动补回还是询问用户。\n\n只有纯删除走这里：同一段里既删除又修改（例如 3 个重复节点变成 2 个且内容变了）时，整段采用 MOD 的内容，不走删除规则。",
+          "$ref": "#/definitions/deletionRules"
+        }
+      }
+    },
+    "deletionRules": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "defaultAction": {
+          "description": "没有任何规则命中时的动作。不写表示沿用上一层（内置配置）的值；内置配置也没写时为 RESTORE。",
+          "$ref": "#/definitions/action",
+          "default": "RESTORE"
+        },
+        "rules": {
+          "description": "规则列表，按顺序排列，后面的规则覆盖前面的规则（从后往前找第一条命中的规则）。",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/deletionRule"
+          },
+          "default": []
+        }
+      }
+    },
+    "deletionRule": {
+      "description": "单条删除规则。file 和 action 必填，其余条件不写表示不限制。",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "action"],
+      "properties": {
+        "file": {
+          "description": "文件在 pak 中的相对路径，Ant 风格通配：? 匹配一个字符，* 匹配一层目录内的任意字符，** 匹配任意层目录。忽略大小写。",
+          "type": "string",
+          "minLength": 1,
+          "examples": ["scripts/inventory/inventory*.scr", "scripts/skills/*.xml", "**/*.def"]
+        },
+        "nodeType": {
+          "description": "节点类型（不区分大小写）。XML 节点没有节点类型，写了 nodeType 的规则不会匹配 XML 节点。",
+          "type": "string",
+          "enum": [
+            "root",
+            "import",
+            "export",
+            "sub",
+            "funBlock",
+            "funCall",
+            "methodReference",
+            "directive",
+            "macro",
+            "variable",
+            "variableAssign",
+            "extern",
+            "use",
+            "useSemantic",
+            "if",
+            "elseIf",
+            "else"
+          ],
+          "enumDescriptions": [
+            "根节点",
+            "import 语句",
+            "export 声明",
+            "sub 函数",
+            "函数块，例如 Item(\"name\") { ... }",
+            "函数调用，例如 Dlc(\"name\");",
+            "方法引用调用，例如 a::B(...)",
+            "预处理指令，例如 !include(\"x.scr\")",
+            "宏定义",
+            "变量声明，例如 float a = 1;",
+            "变量赋值，例如 a = 2;",
+            "extern 声明",
+            "use 语句",
+            "use_semantic 语句",
+            "if 块",
+            "else if 块",
+            "else 块"
+          ]
+        },
+        "name": {
+          "description": "节点名称：scr 中为函数名、变量名等，XML 中为标签名。支持 * 和 ? 通配，忽略大小写。",
+          "type": "string",
+          "examples": ["Dlc", "Param*", "level"]
+        },
+        "argCount": {
+          "description": "参数个数。只对带参数的节点（funCall、methodReference、funBlock）生效，其他节点写了也不会命中。",
+          "type": "integer",
+          "minimum": 0
+        },
+        "action": {
+          "description": "命中后的动作。",
+          "$ref": "#/definitions/action"
+        }
+      }
+    }
+  }
+}
