@@ -1,0 +1,113 @@
+# 代码审查报告（2026-12-14，dev 分支 b5e4991）
+
+本文记录对 dev 分支（提交 `b5e4991`）的一次通读审查，列出发现的 bug 和可优化整理的地方，按严重程度排序。本次只写文档，没有改动任何代码。
+
+## 验证范围说明
+
+审查在云端环境完成，**该环境没有游戏的实际文件（data0.pak、data1.pak、databt.mpak 等）也没有真实的 mod**，所以以下结论都没有用真实游戏数据验证过：
+
+- 标记为「已复现」的问题，是用最小的手写原版/mod 片段跑合并器复现的（做法和 `ScrMergeIssuesTest`、`XmlRepeatedSiblingsMergeTest` 相同：临时目录里放一个只含一个文件的 `data0.pak`，再用 `MergeContext` 串起合并）。真实文件里是否出现这些写法、影响多大，需要在本地用真实数据确认。
+- 标记为「代码阅读」的问题只来自读代码，没有跑过。
+- 云端只有 JDK 21（pom 要求 25），测试是加 `-Dmaven.compiler.source=21 -Dmaven.compiler.target=21 -Djava.version=21` 跑的；另外 Linux 上要临时去掉 `sevenzipjbinding-all-windows` 依赖才能初始化 7z（见中等问题第 5 条）。在这个条件下 88 个测试里合并相关的全部通过，`RealDataRegressionTest` 被跳过，`TechlandSimpleTest` 和 `TechlandSyntaxTest` 因为找不到游戏目录失败。
+
+## 严重：会悄悄丢改动或写出坏文件
+
+### 1. XML 无属性元素按序号配对，插入元素后整段被重复（已复现）
+
+- 位置：`mergers/xml/TechlandXmlFileVisitor.kt`，无属性元素的签名为 `element:<tag>:<index>`，index 计入所有兄弟节点。
+- 现象：一个 mod 在前面插入一个元素后，后面所有无属性兄弟的序号整体后移，和原版/累积结果对不上，被当成新节点追加。
+
+```xml
+<!-- 原版 -->
+<root>
+  <a><c id="1"/></a>
+  <b><c id="2"/></b>
+</root>
+<!-- mod：在最前面插入 <new id="9"/> -->
+```
+
+合并结果里 `<a>…</a>`、`<b>…</b>` 各出现两次。按 AGENTS.md 的约定，重复族应交给 `RepeatedFamilyAligner` / `FamilyDiff3`，不应靠序号做 key。
+
+### 2. XML 叶子元素的文本内容改动被忽略（已复现）
+
+- 位置：`mergers/xml/TechlandXmlFileMerger.kt`，叶子比较和 `isNodeSameAsOriginalBaseMod` 只比较属性。
+- 现象：mod 把 `<title>Old</title>` 改成 `<title>New</title>`，合并结果仍是 `Old`。
+
+### 3. XML 无主键元素把全部属性放进签名，改值后新旧两行都在（已复现）
+
+- 位置：`TechlandXmlFileVisitor.kt`，没有 id、uid、name、key、Name、type、property_id、class、n 等优先属性时，签名包含全部属性值。
+- 现象：mod 把 `<param value="5"/>` 改成 `<param value="6"/>`，合并结果里两行都在。违反「签名不能包含 mod 会改的值」的约定。
+
+### 4. SCR 同名调用签名撞车，节点被覆盖丢失（已复现）
+
+- 位置：`mergers/scr/TechlandScrFileVisitor.kt`
+  - `generateFunctionCallSignature`（约 563-593 行）：用数字后缀计数，当第一个参数是数字的多参调用和同名的 0/1 参调用混在一起时，key 会重复。`F(1, a); F(); F(2);` 只得到一个 `funCall:F:1`，应为 3 个节点。mod 把 `F(1, a)` 改成 `F(1, b)` 被直接丢掉。
+  - `visitMethodReferenceFunCallDecl`（约 218 行）：没有重复处理，`Obj::Set(1); Obj::Set(2);` 只剩一个节点，mod 对第一个的改动丢失。
+  - `visitMacroDecl`：`$M(1); $M(2);` 同样只剩一个节点。
+- 根源：`ScrContainerNode.addChild` 遇到重复 key 直接 `childrens[node.signature] = node` 覆盖。建议重复 key 时至少报警，或统一走重复族对齐。
+
+### 5. SCR 比较时去掉了所有空白，包括字符串里的（已复现）
+
+- 位置：`mergers/scr/TechlandScrFileMerger.kt` 的 `equalsTrimmed`（约 598 行）。
+- 现象：`$X("a b")` 改成 `$X("ab")` 被判定为没改。建议只去掉 token 之间的空白，或按 token 比较。
+
+### 6. JSON 在对象开头插入新键时少逗号，输出非法（已复现）
+
+- 位置：`mergers/json/TechlandJsonFileMerger.kt` 的 `buildInsertText`。
+- 现象：mod 在已有键之前新增键时，`previousSibling` 为空，插入文本是 `"\n    $nodeText"`，没有尾随逗号。
+
+```json
+// 原版
+{ "b": 1, "c": 2 }
+// mod
+{ "a": 0, "b": 1, "c": 2 }
+// 合并结果（非法 JSON）
+{
+    "a": 0
+  "b": 1,
+  "c": 2
+}
+```
+
+容器里已有子节点时，作为第一个子节点插入应补上 `,`。
+
+## 中等
+
+1. **mod 扫描顺序不固定**（代码阅读）：`AppMain.kt` 用 `walk(...)` 收集 mod 没有排序，冲突时的优先顺序取决于文件系统，不同电脑结果可能不同。建议按文件名排序。
+2. **同一压缩包里多个 pak 内部路径相同时被静默覆盖**（代码阅读）：`tools/PakManager.kt` / `ExtractArchiveCallback.kt` 的 `archiveFileMap` 以条目名为 key，带多个选项版本 pak 的 zip 会让后面的覆盖前面的，不提示。
+3. **BaseModManager 只按小写文件名建索引**（代码阅读）：不同目录的同名文件互相覆盖（最后一个生效，每次都打警告）；`ModExtractor` 的路径修正也只按文件名把 mod 文件搬到原版路径，同名不同目录时可能搬错。
+4. **语法错误处理不完整**（代码阅读）：`mergers/AbstractFileMerger.kt` 只给 parser 加了 `SyntaxErrorListener`，没有移除默认的 `ConsoleErrorListener`（stderr 重复输出），lexer 错误不报告；报错总是归到 `context.mergeModName`，即使出错的是累积结果或原版；出错后继续用错误恢复后的树合并。
+5. **pom 同时引入 Windows 和 Linux 的 sevenzipjbinding 全平台包**（已复现）：Linux 上只读到第一个 jar 的平台列表（`Windows-amd64, Windows-x86`），7z 初始化失败，CI 或 Linux 用户无法运行。建议按 profile 区分平台依赖。
+6. **SCR range 没有 markSource**（代码阅读）：`TechlandScrFileMerger.kt` `handleRange`（约 229-246 行）用的是 `accumulatedModName`，采纳 mod 内容后没有调用 `markSource`，后续冲突提示里的 mod 名不对，也违反 AGENTS.md 的约定。
+7. **SCR directive/use 签名包含参数值**（代码阅读）：签名形如 `directive:name::values`（中间是双冒号），mod 改一个值会变成「删一个、加一个」，走删除流程。
+
+## 低
+
+- `-l` 语言参数在选项描述生成和 `-h` 输出之后才生效，帮助文字不跟语言走。
+- `MergerFactory` 用 `lowercase(Locale.getDefault())`，土耳其语系统下 `.GUI` 会变成 `.guı`，应改为 `Locale.ROOT`。
+- 三个 merger 的 catch 都是 `throw BusinessException("文件${...}合并失败")`：硬编码中文没走 `Localizations.t`，也丢掉了原始异常（cause）。`FileMergerEngine` 合并失败回退到最后一个 mod 文件时只记 message，不记堆栈（约 283 行）。
+- 资源释放：
+  - `BaseModManager.openArchiveConnection` 打开的 `RandomAccessFile` 没有关闭（`IInArchive.close` 不会关它）。
+  - `close()` 只捕获 `IOException`，而 `IInArchive.close` 抛 `SevenZipException`，一个失败后其余都不关。
+  - `ExtractArchiveCallback` 解压中途抛异常时输出流泄漏。
+- 临时目录固定为 `java.io.tmpdir/SuperModMergerTemp`，启动时先删除，两个实例同时运行会互相删文件。
+- 控制台交互用 `readln()`，标准输入关闭（非交互运行）时直接抛异常退出。
+- `BaseModManager` 把空文件缓存成「未找到」。
+- `ModExtractor` 跳过 `.dds` 时日志写的是 `rpak`。
+- `SimpleArgParser` 不接受以 `-` 开头的参数值。
+- `MergeContext` 文档说 `currentFileName` 是不带路径的文件名，实际传入的是相对路径。
+- 测试：`TechlandSimpleTest`、`TechlandSyntaxTest` 依赖本机游戏目录却没有用 `Assume`，在其他机器上必然失败，违反 AGENTS.md。
+
+## 整理建议
+
+1. 三个 merger 的「比较、记录冲突、插入新节点」结构几乎相同，可以把公共流程抽到 `AbstractFileMerger`。
+2. 插入文本里写死的缩进（JSON 的 `",\n    "`、SCR 的 `"  \n   "` 等）改为照抄相邻节点的缩进；XML 新插入的节点目前没有缩进。
+3. SCR 插入：IMPORT 传了 `previousSibling`，SUB 传 `null`，两处不一致，建议统一。
+4. `BaseModManager` 的 `isLoaded`、索引 map 是公开可变的，`init` 里又自动调用 `load()`，建议收紧可见性并去掉重复入口。
+5. `createPak` 用未排序的 `Files.walk`，输出 pak 内文件顺序不稳定，排序后便于对比和复现。
+6. 规则配置里的 `scr` 段实际也作用于 XML（schema 里已说明），长期可考虑改名或加别名。
+7. JSON 合并目前没有删除检测，也不使用 `markSource` / 合并历史；数组长度不同时整组当冲突处理，可以考虑和 SCR/XML 对齐。
+
+## 建议的后续验证
+
+以上「已复现」的问题都可以直接改写成单元测试（不依赖游戏文件）。涉及真实数据影响面的结论（比如第 1、3、4 条在原版文件里出现的频率），建议在本地有游戏文件时用 `RealDataRegressionTest` 再确认一次。
