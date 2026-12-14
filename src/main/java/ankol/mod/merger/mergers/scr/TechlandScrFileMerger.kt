@@ -2,7 +2,6 @@ package ankol.mod.merger.mergers.scr
 
 import ankol.mod.merger.antlr.scr.TechlandScriptLexer
 import ankol.mod.merger.antlr.scr.TechlandScriptParser
-import ankol.mod.merger.constants.ScrNodeType
 import ankol.mod.merger.constants.UserChoice
 import ankol.mod.merger.core.BaseTreeNode
 import ankol.mod.merger.core.files.AbstractArchiveFile
@@ -10,9 +9,7 @@ import ankol.mod.merger.domain.MergeContext
 import ankol.mod.merger.domain.MergeResult
 import ankol.mod.merger.domain.ParsedResult
 import ankol.mod.merger.exception.BusinessException
-import ankol.mod.merger.mergers.AbstractFileMerger
-import ankol.mod.merger.mergers.ConflictRecord
-import ankol.mod.merger.mergers.DeletionRecord
+import ankol.mod.merger.mergers.*
 import ankol.mod.merger.mergers.scr.node.AbstractScrNode
 import ankol.mod.merger.mergers.scr.node.ScrContainerNode
 import ankol.mod.merger.mergers.scr.node.ScrFunCallNode
@@ -24,6 +21,7 @@ import ankol.mod.merger.tools.logger
 import org.antlr.v4.runtime.Token
 import org.antlr.v4.runtime.TokenStream
 import org.antlr.v4.runtime.TokenStreamRewriter
+import java.util.IdentityHashMap
 
 class TechlandScrFileMerger(context: MergeContext) : AbstractFileMerger(context) {
     private val log = logger()
@@ -32,6 +30,11 @@ class TechlandScrFileMerger(context: MergeContext) : AbstractFileMerger(context)
      * 标记冲突项的容器
      */
     private val conflicts = arrayListOf<ConflictRecord>()
+
+    /**
+     * 冲突记录对应的节点路径，用于在采用 MOD 内容后记录内容来源
+     */
+    private val conflictNodeKeys = IdentityHashMap<ConflictRecord, String>()
 
     private val insertOperations = arrayListOf<InsertOperation>()
 
@@ -91,6 +94,8 @@ class TechlandScrFileMerger(context: MergeContext) : AbstractFileMerger(context)
                 context.conflictResolver.resolveConflict(conflicts)
             }
 
+            recordSources()
+
             // 规则为 ASK 的删除交给用户确认
             resolvePendingDeletions()
 
@@ -101,6 +106,7 @@ class TechlandScrFileMerger(context: MergeContext) : AbstractFileMerger(context)
         } finally {
             //清理状态，准备下一个文件合并
             conflicts.clear()
+            conflictNodeKeys.clear()
             insertOperations.clear()
             deletionRecords.clear()
             pendingDeletions.clear()
@@ -114,21 +120,33 @@ class TechlandScrFileMerger(context: MergeContext) : AbstractFileMerger(context)
         incomingModContainer: ScrContainerNode,
         containerPath: String
     ) {
-        // 重复的同名函数调用按内容对齐，其余节点仍按签名匹配
+        // 重复节点（同名函数调用、同名同首参的函数块）按 diff3 合并，其余节点仍按签名匹配
         val aligned = ScrRepeatedNodeAligner.align(vanillaContainer, accumulatedContainer, incomingModContainer)
-        val vanillaChildren = aligned.vanilla
-        val accumulatedChildren = aligned.accumulated
+        val views = aligned.children
+        val vanillaChildren = views.vanilla
+        val accumulatedChildren = views.accumulated
 
         var previousSiblingInBase: BaseTreeNode? = null // 追踪前一个兄弟节点
         // 遍历 Mod 的所有子节点
-        for ((signature, incomingModNode) in aligned.incoming) {
+        for ([signature, incomingModNode] in views.incoming) {
             try {
+                val range = views.ranges[signature]
+                if (range != null) {
+                    // 作为整体处理的一段
+                    handleRange(signature, range)
+                    previousSiblingInBase = range.accumulated.lastOrNull() ?: previousSiblingInBase
+                    continue
+                }
+
                 val vanillaNode = vanillaChildren?.get(signature)
                 val accumulatedNode = accumulatedChildren[signature]
 
                 if (accumulatedNode == null) {
-                    if (!isDeletedBefore(containerPath, signature, incomingModNode, aligned.alignedFunctions)) {
-                        handleInsertion(accumulatedContainer, incomingModNode, previousSiblingInBase)
+                    // 家族成员的键对应原版下标：原版有而累积结果没有，说明已被删除
+                    val deletedFamilyMember = vanillaNode != null && signature in views.familyKeys
+                    if (!deletedFamilyMember && !isDeletedBefore(containerPath, signature, incomingModNode, views.familyKeys)) {
+                        val anchor = views.insertAnchors[incomingModNode] ?: previousSiblingInBase
+                        handleInsertion(accumulatedContainer, incomingModNode, anchor)
                     } else {
                         log.debug("Skipping restoration of previously deleted SCR node: ${containerPath}/${signature}")
                     }
@@ -137,7 +155,7 @@ class TechlandScrFileMerger(context: MergeContext) : AbstractFileMerger(context)
                     //容器节点，递归对比
                     if (accumulatedNode is ScrContainerNode && incomingModNode is ScrContainerNode) {
                         deepCompare(
-                            vanillaNode as ScrContainerNode?,
+                            vanillaNode as? ScrContainerNode,
                             accumulatedNode,
                             incomingModNode,
                             buildNodeKey(containerPath, signature)
@@ -146,75 +164,12 @@ class TechlandScrFileMerger(context: MergeContext) : AbstractFileMerger(context)
                     //函数调用节点的对比处理
                     else if (accumulatedNode is ScrFunCallNode && incomingModNode is ScrFunCallNode) {
                         if (accumulatedNode.arguments != incomingModNode.arguments) {
-                            if (!isNodeSameAsOriginalNode(vanillaNode, incomingModNode)) {
-                                if (isNodeSameAsOriginalNode(vanillaNode, accumulatedNode)) {
-                                    context.mergedHistory.markSignture(
-                                        "${incomingModContainer.signature}-${signature}",
-                                        context.mergeModName
-                                    )
-                                    //base节点与原版一致，自动合并
-                                    val record = ConflictRecord(
-                                        context.currentFileName,
-                                        context.accumulatedModName,
-                                        context.mergeModName,
-                                        signature,
-                                        accumulatedNode,
-                                        incomingModNode
-                                    )
-                                    record.userChoice = UserChoice.MERGE_MOD
-                                    conflicts.add(record)
-                                } else {
-                                    //标记真正的冲突 todo MergedHistory存在作用域混乱的问题，还需改良
-                                    val modName =
-                                        context.mergedHistory.getModNameFromSignature("${incomingModContainer.signature}-${signature}")
-                                    conflicts.add(
-                                        ConflictRecord(
-                                            context.currentFileName,
-                                            modName ?: context.accumulatedModName,
-                                            context.mergeModName,
-                                            signature,
-                                            accumulatedNode,
-                                            incomingModNode
-                                        )
-                                    )
-                                }
-                            }
+                            compareChanged(vanillaNode, accumulatedNode, incomingModNode, signature, containerPath)
                         }
                     }
                     //其他类型节点直接比较文本内容
-                    else {
-                        val accumulatedText = accumulatedNode.sourceText
-                        val incomingModText = incomingModNode.sourceText
-                        //内容不一致
-                        if (!equalsTrimmed(accumulatedText, incomingModText)) {
-                            if (!isNodeSameAsOriginalNode(vanillaNode, incomingModNode)) {
-                                if (isNodeSameAsOriginalNode(vanillaNode, accumulatedNode)) {
-                                    context.mergedHistory.markSignture(incomingModNode.signature, context.mergeModName)
-                                    conflicts.add(
-                                        ConflictRecord(
-                                            context.currentFileName,
-                                            context.accumulatedModName,
-                                            context.mergeModName,
-                                            signature,
-                                            accumulatedNode,
-                                            incomingModNode,
-                                            UserChoice.MERGE_MOD
-                                        )
-                                    )
-                                } else {
-                                    conflicts.add(
-                                        ConflictRecord(
-                                            context.currentFileName,
-                                            context.accumulatedModName,
-                                            context.mergeModName,
-                                            signature,
-                                            accumulatedNode,
-                                            incomingModNode
-                                        )
-                                    )
-                                }
-                            }
-                        }
+                    else if (!equalsTrimmed(accumulatedNode.sourceText, incomingModNode.sourceText)) {
+                        compareChanged(vanillaNode, accumulatedNode, incomingModNode, signature, containerPath)
                     }
                 }
             } catch (e: Exception) {
@@ -226,12 +181,78 @@ class TechlandScrFileMerger(context: MergeContext) : AbstractFileMerger(context)
     }
 
     /**
+     * 累积结果和当前 MOD 的节点内容不同时的三方判断：当前 MOD 与原版相同则保留累积结果；累积结果与原版相同则自动采用当前 MOD；
+     * 两边都改了则交给用户选择。冲突提示中累积侧的 MOD 名是该节点当前内容的来源。
+     */
+    private fun compareChanged(
+        vanillaNode: BaseTreeNode?,
+        accumulatedNode: BaseTreeNode,
+        incomingModNode: BaseTreeNode,
+        signature: String,
+        containerPath: String
+    ) {
+        if (isNodeSameAsOriginalNode(vanillaNode, incomingModNode)) {
+            return
+        }
+        val nodeKey = buildNodeKey(containerPath, signature)
+        val record = ConflictRecord(
+            context.currentFileName,
+            context.mergedHistory.sourceOf(nodeKey) ?: context.accumulatedModName,
+            context.mergeModName,
+            signature,
+            accumulatedNode,
+            incomingModNode
+        )
+        // 累积结果与原版一致，自动采用当前 MOD
+        if (isNodeSameAsOriginalNode(vanillaNode, accumulatedNode)) {
+            record.userChoice = UserChoice.MERGE_MOD
+        }
+        conflicts.add(record)
+        conflictNodeKeys[record] = nodeKey
+    }
+
+    /**
+     * 冲突解决后，记录被采用的 MOD 内容的来源
+     */
+    private fun recordSources() {
+        for (record in conflicts) {
+            val nodeKey = conflictNodeKeys[record] ?: continue
+            if (record.userChoice == UserChoice.MERGE_MOD) {
+                context.mergedHistory.markSource(nodeKey, record.mergeModName)
+            }
+        }
+    }
+
+    /**
+     * 处理作为整体的一段：只有当前 MOD 改了就整段采用，两边都改了就整段询问用户
+     */
+    private fun handleRange(signature: String, range: RepeatedFamilyAligner.FamilyRange<BaseTreeNode>) {
+        if (range.mode == FamilyDiff3.RangeMode.KEEP_ACCUMULATED) {
+            return
+        }
+        val separator = "\n" + leadingIndent(range.accumulated.first())
+        val record = ConflictRecord(
+            context.currentFileName,
+            context.accumulatedModName,
+            context.mergeModName,
+            signature,
+            NodeSpan(range.accumulated, range.accumulatedContiguous, separator),
+            NodeSpan(range.incoming, range.incomingContiguous, separator)
+        )
+        if (range.mode == FamilyDiff3.RangeMode.TAKE_INCOMING) {
+            record.userChoice = UserChoice.MERGE_MOD
+        }
+        conflicts.add(record)
+    }
+
+    /**
      * 检测新 MOD 中缺失的节点，并按删除规则决定真删除、自动补回还是询问用户。
      */
     private fun detectDeletions(aligned: ScrRepeatedNodeAligner.AlignedChildren, containerPath: String) {
-        val vanillaChildren = aligned.vanilla ?: return // 没有原版文件时无法区分删除和缺失，全部保留
-        for ((signature, accumulatedNode) in aligned.accumulated) {
-            if (aligned.incoming.containsKey(signature)) continue
+        val views = aligned.children
+        val vanillaChildren = views.vanilla ?: return // 没有原版文件时无法区分删除和缺失，全部保留
+        for ([signature, accumulatedNode] in views.accumulated) {
+            if (views.incoming.containsKey(signature)) continue
             val vanillaNode = vanillaChildren[signature] ?: continue
             if (accumulatedNode !is AbstractScrNode) continue
 
@@ -243,7 +264,7 @@ class TechlandScrFileMerger(context: MergeContext) : AbstractFileMerger(context)
                     argCount = accumulatedNode.argCount,
                 )
             )
-            val nodeKey = historyKey(containerPath, signature, accumulatedNode, aligned.alignedFunctions)
+            val nodeKey = buildNodeKey(containerPath, signature)
             when (action) {
                 RuleAction.RESTORE -> {
                     context.restoredNodeCount++
@@ -306,35 +327,23 @@ class TechlandScrFileMerger(context: MergeContext) : AbstractFileMerger(context)
     }
 
     /**
-     * 判断节点是否已被之前的 MOD 删除（避免后续 MOD 把它补回来）
+     * 判断节点是否已被之前的 MOD 删除（避免后续 MOD 把它补回来）。
+     *
+     * 重复家族的成员不查删除历史：它们的键对应原版下标，原版有而累积结果没有就说明已被删除，调用方已经判断过；
+     * 新增成员的键每次合并都不同，查历史也查不到。
      */
     private fun isDeletedBefore(
         containerPath: String,
         signature: String,
         node: BaseTreeNode,
-        alignedFunctions: Set<String>
+        familyKeys: Set<String>
     ): Boolean {
-        val history = context.mergedHistory
-        return history.isDeleted(historyKey(containerPath, signature, node, alignedFunctions))
-                || history.isDeleted(buildNodeKey(containerPath, node.signature))
-    }
-
-    /**
-     * 删除历史使用的节点键。按内容对齐的重复函数调用，其对齐键随累积结果变化，因此改用「函数名 + 参数」作为稳定的键。
-     */
-    private fun historyKey(
-        containerPath: String,
-        signature: String,
-        node: BaseTreeNode,
-        alignedFunctions: Set<String>
-    ): String {
-        if (node is ScrFunCallNode && node.nodeType == ScrNodeType.FUN_CALL && node.functionName in alignedFunctions) {
-            return buildNodeKey(
-                containerPath,
-                "${TechlandScrFileVisitor.FUN_CALL}:${node.functionName}(${node.arguments.joinToString(",")})"
-            )
+        if (signature in familyKeys) {
+            return false
         }
-        return buildNodeKey(containerPath, signature)
+        val history = context.mergedHistory
+        return history.isDeleted(buildNodeKey(containerPath, signature))
+                || history.isDeleted(buildNodeKey(containerPath, node.signature))
     }
 
     private fun buildNodeKey(containerPath: String, signature: String): String = "$containerPath/$signature"
@@ -356,17 +365,28 @@ class TechlandScrFileMerger(context: MergeContext) : AbstractFileMerger(context)
 
     private fun getMergedContent(accumulatedResult: ParsedResult<ScrContainerNode>): String {
         val rewriter = TokenStreamRewriter(accumulatedResult.tokenStream)
+        val tokenStream = accumulatedResult.tokenStream
+        // 所有插入操作实际落点的 token 下标，删除范围不能吞掉这些插入
+        val insertIndices = insertOperations.mapTo(HashSet()) { op ->
+            op.previousSibling?.let { it.stopTokenIndex + 1 } ?: op.tokenIndex
+        }
         // 处理冲突节点的替换
         for (record in conflicts) {
             if (record.userChoice == UserChoice.MERGE_MOD) {
                 // 普通修改冲突：用户选择了 Mod
                 val accumulatedNode = record.baseNode
                 val incomingModNode = record.modNode
-                rewriter.replace(
-                    accumulatedNode.startTokenIndex,
-                    accumulatedNode.stopTokenIndex,
-                    incomingModNode.sourceText
-                )
+                if (accumulatedNode is NodeSpan) {
+                    accumulatedNode.replaceWith(rewriter, incomingModNode.sourceText) { node: BaseTreeNode ->
+                        deletionStartIndex(tokenStream, node, insertIndices)
+                    }
+                } else {
+                    rewriter.replace(
+                        accumulatedNode.startTokenIndex,
+                        accumulatedNode.stopTokenIndex,
+                        incomingModNode.sourceText
+                    )
+                }
             }
         }
 
@@ -391,16 +411,11 @@ class TechlandScrFileMerger(context: MergeContext) : AbstractFileMerger(context)
                 rewriter.insertAfter(op.previousSibling.stopTokenIndex, "  ${op.content}")
             }
         }
-        for ((tokenIndex, content) in groupedInserts) {
+        for ([tokenIndex, content] in groupedInserts) {
             rewriter.insertBefore(tokenIndex, content.toString())
         }
 
         if (deletionRecords.isNotEmpty()) {
-            val tokenStream = accumulatedResult.tokenStream
-            // 所有插入操作实际落点的 token 下标，删除范围不能吞掉这些插入
-            val insertIndices = sortedOperations.mapTo(HashSet()) { op ->
-                op.previousSibling?.let { it.stopTokenIndex + 1 } ?: op.tokenIndex
-            }
             for (record in deletionRecords) {
                 if (record.userChoice != UserChoice.MERGE_MOD) continue
                 val node = record.accumulatedNode
@@ -468,7 +483,7 @@ class TechlandScrFileMerger(context: MergeContext) : AbstractFileMerger(context)
         val insertPos = when (nodeType) {
             NodeType.IMPORT -> {
                 // import语句需要插入在文件最顶上
-                val (position, afterNode) = findInsertPositionForImport(accumulatedContainer)
+                val [position, afterNode] = findInsertPositionForImport(accumulatedContainer)
                 newContent = if (afterNode || previousSiblingInBase != null) {
                     "\n${incomingModNode.sourceText}"
                 } else {
@@ -479,7 +494,7 @@ class TechlandScrFileMerger(context: MergeContext) : AbstractFileMerger(context)
 
             NodeType.SUB -> {
                 // sub 插入到最后一个 import 之后、第一个 sub 之前
-                val (position, afterNode) = findInsertPositionForSub(accumulatedContainer)
+                val [position, afterNode] = findInsertPositionForSub(accumulatedContainer)
                 newContent = if (afterNode) {
                     "\n${incomingModNode.sourceText}"
                 } else {

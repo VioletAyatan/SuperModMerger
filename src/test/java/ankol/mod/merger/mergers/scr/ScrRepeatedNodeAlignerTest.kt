@@ -101,16 +101,15 @@ class ScrRepeatedNodeAlignerTest {
         assertEquals(listOf("a", "a", "a"), dlcArgs(merged))
     }
 
-    /** 情况 2：同一段里同时有删除和修改，本身有歧义；记录当前选择的理解方式 */
+    /**
+     * 情况 2：同一段里同时有删除和修改（2 个变 1 个），本身有歧义：不去猜，整段采用 MOD 的内容，不走删除规则
+     */
     @Test
     fun ambiguousDeleteAndModifyInTheSameGap() {
         val vanilla = body(*dlc("a", "b", "c"))
         val mod = body(*dlc("a", "x"))
         val merged = mergeChain(vanilla, listOf(mod), policyOf("{}"))
-        val args = dlcArgs(merged)
-        println("[ambiguous] result=$args")
-        // b->x + 补回 c，或 c->x + 补回 b，两种理解都算「合理」
-        assertTrue(args == listOf("a", "x", "c") || args == listOf("a", "b", "x"), "unexpected: $args")
+        assertEquals(listOf("a", "x"), dlcArgs(merged))
     }
 
     /** 情况 3：前一个 MOD 打乱了这组调用（改值 + 插入），后一个 MOD 只带原版内容，不应覆盖前一个 MOD 的改动 */

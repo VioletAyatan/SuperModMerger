@@ -291,9 +291,10 @@ class TechlandScrFileVisitor(private val tokenStream: TokenStream) : TechlandScr
      * 变量赋值声明
      */
     override fun visitVariableAssignDecl(ctx: VariableAssignDeclContext): BaseTreeNode {
-        //eg:
+        // 签名只用变量名，改值视为修改；同一个块里重复赋值的同名变量由 ScrRepeatedNodeAligner 按 diff3 合并
+        val signature = generateFunctionBlockSignature("${VARIABLE_ASSIGN}:${ctx.Id().text}")
         return ScrLeafNode(
-            signature = "${VARIABLE_ASSIGN}:${ctx.Id().text}:${ctx.expression().text}",
+            signature = signature,
             startTokenIndex = getStartTokenIndex(ctx),
             stopTokenIndex = getStopTokenIndex(ctx),
             line = ctx.start.line,

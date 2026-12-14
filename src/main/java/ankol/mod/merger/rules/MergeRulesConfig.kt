@@ -1,5 +1,6 @@
 package ankol.mod.merger.rules
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 /**
@@ -18,10 +19,15 @@ enum class RuleAction {
 }
 
 /**
- * merge-rules.json 的根结构
+ * merge-rules.json 的根结构，字段说明见 rules/merge-rules.schema.json
+ *
+ * @param schema 编辑器使用的 schema 路径，程序不使用
+ * @param scr 节点规则（同时作用于 scr 类文件和 XML 文件）
  */
 @Serializable
 data class MergeRulesConfig(
+    @SerialName("\$schema")
+    val schema: String? = null,
     val scr: ScrRulesConfig = ScrRulesConfig(),
 )
 
