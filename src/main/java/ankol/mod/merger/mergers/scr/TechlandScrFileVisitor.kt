@@ -410,7 +410,7 @@ class TechlandScrFileVisitor(private val tokenStream: TokenStream) : TechlandScr
 
         // 处理 else if 子句 - 作为 if 节点的子节点（也使用索引）
         val elseIfSignatures = repeatableSignaturesOf(ifNode)
-        for ((index, elseIfCtx) in ctx.elseIfClause().withIndex()) {
+        for ([index, elseIfCtx] in ctx.elseIfClause().withIndex()) {
             var elseIfSignature = ELSE_IF
 
             // 对于 else if，也使用延迟唯一化（基于索引）

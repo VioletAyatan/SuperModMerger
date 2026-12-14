@@ -78,9 +78,9 @@ internal object RepeatedFamilyAligner {
         // 任一版本中出现多次的家族才需要对齐
         val repeated = LinkedHashSet<String>()
         for (families in listOfNotNull(vanillaFamilies, accumulatedFamilies, incomingFamilies)) {
-            for (entry in families) {
-                if (entry.value.size > 1) {
-                    repeated += entry.key
+            for ((key, value) in families) {
+                if (value.size > 1) {
+                    repeated += key
                 }
             }
         }
