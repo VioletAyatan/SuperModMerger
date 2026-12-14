@@ -1,7 +1,7 @@
 package ankol.mod.merger.rules
 
-import ankol.mod.merger.exception.BusinessException
 import ankol.mod.merger.constants.ScrNodeType
+import ankol.mod.merger.exception.BusinessException
 import ankol.mod.merger.tools.Localizations.t
 import ankol.mod.merger.tools.Tools
 import ankol.mod.merger.tools.logger

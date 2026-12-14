@@ -7,13 +7,13 @@ import ankol.mod.merger.tools.AntPathMatcher
  * 待判定的被删除节点
  *
  * @param filePath 节点所在文件在 pak 中的相对路径
- * @param nodeType 节点类型
- * @param name 节点名称
+ * @param nodeType 节点类型；XML 节点为 null，只能被不限制节点类型的规则匹配
+ * @param name 节点名称（XML 节点为标签名）
  * @param argCount 参数个数（无参数概念的节点为 null）
  */
 data class DeletionTarget(
     val filePath: String,
-    val nodeType: ScrNodeType,
+    val nodeType: ScrNodeType?,
     val name: String,
     val argCount: Int?,
 )

@@ -5,7 +5,6 @@ import ankol.mod.merger.core.BaseModManager
 import ankol.mod.merger.core.CliConflictResolver
 import ankol.mod.merger.rules.DeletionPolicy
 import ankol.mod.merger.rules.MergeRules
-import ankol.mod.merger.tools.logger
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -44,10 +43,6 @@ class MergeContext(
     /** 本次合并中 MOD 缺失、但被自动补回（或用户选择保留）的原版节点数 */
     var restoredNodeCount: Int = 0
 
-    companion object {
-        private val log = logger()
-    }
-
     fun configure(mergingFileName: String, accumulatedModName: String, incomingModName: String, isFirstMerge: Boolean) {
         this.currentFileName = mergingFileName
         this.accumulatedModName = accumulatedModName
@@ -56,23 +51,27 @@ class MergeContext(
     }
 
     class MergedHistory {
-        private val map: MutableMap<String, String> = ConcurrentHashMap()
+        private val sources: MutableMap<String, String> = ConcurrentHashMap()
         private val deletedNodes: MutableMap<String, String> = ConcurrentHashMap()
 
         /**
-         * Mark this signature
+         * 记录节点当前内容来自哪个 MOD：每次采用了某个 MOD 的内容就覆盖一次
+         *
+         * @param nodeKey 节点在树中的路径
+         * @param modName 内容被采用的 MOD
          */
-        fun markSignture(signature: String, modName: String) {
-            if (map.putIfAbsent(signature, modName) != null) {
-                log.debug("Warning, duplicate signature detected in merge history: ${signature}, skipping.")
-            }
+        fun markSource(nodeKey: String, modName: String) {
+            sources[nodeKey] = modName
         }
 
         /**
-         * Get the real mod name for this conflict source from the recorded signatures
+         * 节点当前内容来自哪个 MOD
+         *
+         * @param nodeKey 节点在树中的路径
+         * @return MOD 名称；节点没有被任何 MOD 改过时为 null
          */
-        fun getModNameFromSignature(signature: String): String? {
-            return map[signature]
+        fun sourceOf(nodeKey: String): String? {
+            return sources[nodeKey]
         }
 
         /** Persist an accepted deletion across the remaining sequential merge steps. */

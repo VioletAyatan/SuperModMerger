@@ -20,7 +20,7 @@ abstract class BaseTreeNode(
     @field:Transient
     val tokenStream: TokenStream
 ) {
-    val sourceText: String by lazy(LazyThreadSafetyMode.NONE) {
+    open val sourceText: String by lazy(LazyThreadSafetyMode.NONE) {
         val startIndex = tokenStream.get(startTokenIndex).startIndex
         val stopIndex = tokenStream.get(stopTokenIndex).stopIndex
         return@lazy tokenStream.tokenSource.inputStream.getText(Interval(startIndex, stopIndex))

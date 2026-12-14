@@ -1,6 +1,5 @@
 package ankol.mod.merger.mergers.xml.node
 
-import ankol.mod.merger.tools.logger
 import org.antlr.v4.runtime.CommonTokenStream
 
 /**
@@ -17,22 +16,21 @@ class XmlContainerNode(
     tokenStream: CommonTokenStream,
     attributes: MutableMap<String, String>
 ) : XmlNode(signature, startTokenIndex, stopTokenIndex, line, tokenStream, attributes) {
-    private val log = logger()
-    val childrens: MutableMap<String, XmlNode> = LinkedHashMap()
+    /**
+     * 子节点，按源文件顺序排列。签名相同的兄弟节点（例如消光1 default_levels.xml 中的 30 个 `<level id="1">`）都会保留
+     */
+    val children: MutableList<XmlNode> = ArrayList()
 
     /**
      * 添加子节点
      */
     fun addChild(node: XmlNode) {
-        if (childrens.contains(node.signature)) {
-            log.debug("Repeatable siginature detected: [${node.signature}] Line: ${node.line} SourceText: ${node.sourceText}.")
-        }
-        childrens[node.signature] = node
+        children.add(node)
     }
 
     override fun printTree(indent: String) {
         super.printTree(indent)
-        for ((_, child) in childrens) {
+        for (child in children) {
             child.printTree("$indent  ")
         }
     }
