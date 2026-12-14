@@ -4,6 +4,7 @@ import ankol.mod.merger.domain.MergeContext
 import ankol.mod.merger.mergers.json.TechlandJsonFileMerger
 import ankol.mod.merger.mergers.scr.TechlandScrFileMerger
 import ankol.mod.merger.mergers.xml.TechlandXmlFileMerger
+import ankol.mod.merger.tools.logger
 import java.util.*
 
 /**
@@ -16,6 +17,7 @@ object MergerFactory {
      * 合并器实例缓存
      */
     private val mergerMap: MutableMap<String, (MergeContext) -> AbstractFileMerger> = HashMap()
+    private val log = logger()
 
     init {
         //.scr格式的合并器
@@ -37,7 +39,11 @@ object MergerFactory {
      */
     private fun registerMerger(mergerFactory: (MergeContext) -> AbstractFileMerger, vararg extensions: String) {
         for (ext in extensions) {
-            mergerMap[ext.lowercase(Locale.getDefault())] = mergerFactory
+            if (ext in mergerMap) {
+                log.warn("检测到相同的扩展名 {}，跳过注册 {}", ext, mergerFactory.javaClass.simpleName)
+            } else {
+                mergerMap[ext.lowercase(Locale.getDefault())] = mergerFactory
+            }
         }
     }
 
