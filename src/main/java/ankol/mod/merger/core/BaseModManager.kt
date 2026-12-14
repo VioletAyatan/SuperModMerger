@@ -61,6 +61,11 @@ class BaseModManager(private val basePakDirPath: Path) : AutoCloseable {
      */
     private lateinit var zipFileConnections: Map<String, IInArchive>
 
+    /**
+     * 每个压缩包连接底下打开的文件流。IInArchive.close() 不会关它，要单独关
+     */
+    private val archiveStreams = mutableListOf<RandomAccessFileInStream>()
+
     init {
         load()
     }
@@ -75,7 +80,13 @@ class BaseModManager(private val basePakDirPath: Path) : AutoCloseable {
         }
         val startTime = System.currentTimeMillis()
         this.zipFileConnections = openArchiveConnection()
-        this.indexedBaseModFileMap = indexBasePack(zipFileConnections)
+        try {
+            this.indexedBaseModFileMap = indexBasePack(zipFileConnections)
+        } catch (e: Throwable) {
+            // 在构造函数里失败时调用方拿不到对象，没法 close，这里自己收拾
+            close()
+            throw e
+        }
         this.isLoaded = true
         val timetake = System.currentTimeMillis() - startTime
         ConsoleColorPrinter.success(t("BASE_MOD_INDEXED_FILES", basePakDirPath.fileName, indexedBaseModFileMap.size, timetake))
@@ -89,20 +100,33 @@ class BaseModManager(private val basePakDirPath: Path) : AutoCloseable {
             throw IOException(t("BASE_MOD_FILE_NOT_FOUND", basePakDirPath))
         }
         val connectionMap = mutableMapOf<String, IInArchive>()
-        for (pakName in basePakSet) {
-            try {
-                val resolvePath = basePakDirPath.resolve(pakName)
-                if (resolvePath.exists()) {
-                    //Establish archive connection
-                    val inArchive = SevenZip.openInArchive(
-                        null,
-                        RandomAccessFileInStream(RandomAccessFile(resolvePath.toFile(), "r"))
-                    )
-                    connectionMap[pakName] = inArchive
+        try {
+            for (pakName in basePakSet) {
+                try {
+                    val resolvePath = basePakDirPath.resolve(pakName)
+                    if (resolvePath.exists()) {
+                        //Establish archive connection
+                        val inStream = RandomAccessFileInStream(RandomAccessFile(resolvePath.toFile(), "r"))
+                        val inArchive = try {
+                            SevenZip.openInArchive(null, inStream)
+                        } catch (e: Throwable) {
+                            // 打不开时流已经开了，先关掉再往外抛
+                            closeQuietly(pakName) { inStream.close() }
+                            throw e
+                        }
+                        archiveStreams.add(inStream)
+                        connectionMap[pakName] = inArchive
+                    }
+                } catch (e: RuntimeException) {
+                    log.error("Failed to create zip file $pakName. Reason: ${e.message}", e)
                 }
-            } catch (e: RuntimeException) {
-                log.error("Failed to create zip file $pakName. Reason: ${e.message}", e)
             }
+        } catch (e: Throwable) {
+            // 已经打开的包要关掉，否则文件一直被占用
+            connectionMap.forEach { (pakName, inArchive) -> closeQuietly(pakName) { inArchive.close() } }
+            archiveStreams.forEach { inStream -> closeQuietly("file stream") { inStream.close() } }
+            archiveStreams.clear()
+            throw e
         }
         if (connectionMap.isEmpty()) {
             throw ExitProcessException(1, t("BASE_MOD_NO_VALID_PAK_FOUND", basePakDirPath))
@@ -254,13 +278,21 @@ class BaseModManager(private val basePakDirPath: Path) : AutoCloseable {
      * It is recommended to call this method to release resources after merging is complete
      */
     override fun close() {
-        // Close ZipFile connections
-        try {
-            zipFileConnections.forEach { (_, zipFile) -> zipFile.close() }
-        } catch (e: IOException) {
-            ConsoleColorPrinter.warning("Failed to close ZipFile connection: " + e.message)
+        // 每个连接单独关，一个关失败（7z 抛的是 SevenZipException）不影响其余的
+        if (::zipFileConnections.isInitialized) {
+            zipFileConnections.forEach { (pakName, inArchive) -> closeQuietly(pakName) { inArchive.close() } }
         }
+        archiveStreams.forEach { inStream -> closeQuietly("file stream") { inStream.close() } }
+        archiveStreams.clear()
         fileContentCache.clear()
         astTreeCache.clear()
+    }
+
+    private inline fun closeQuietly(name: String, action: () -> Unit) {
+        try {
+            action()
+        } catch (e: Exception) {
+            ConsoleColorPrinter.warning("Failed to close archive connection $name: " + e.message)
+        }
     }
 }

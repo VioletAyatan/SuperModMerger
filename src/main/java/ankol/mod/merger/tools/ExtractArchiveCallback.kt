@@ -26,7 +26,7 @@ class ExtractArchiveCallback(
     private val log = logger()
 
     private lateinit var fileOutputPath: Path
-    private lateinit var outputStream: OutputStream
+    private var outputStream: OutputStream? = null
     private lateinit var fileEntryName: String
     private lateinit var fileName: String
 
@@ -64,10 +64,13 @@ class ExtractArchiveCallback(
 
         fileOutputPath = resolvedEntry.outputPath
         fileOutputPath.parent.createDirectories()
-        outputStream = fileOutputPath.outputStream()
+        // 上一个条目如果没走到 setOperationResult（异常中断），先把它的流关掉
+        closeOutputStream()
+        val stream = fileOutputPath.outputStream()
+        outputStream = stream
 
         return ISequentialOutStream { data ->
-            outputStream.write(data)
+            stream.write(data)
             crc32.update(data)
             data.size
         }
@@ -77,7 +80,8 @@ class ExtractArchiveCallback(
         if (skipped) return
 
         val fileHash = crc32.value.toString()
-        close()
+        closeOutputStream()
+        crc32.reset()
 
         if (result != ExtractOperationResult.OK) {
             fileOutputPath.deleteIfExists()
@@ -111,9 +115,17 @@ class ExtractArchiveCallback(
 
     override fun setCompleted(complete: Long) = Unit
 
-    private fun close() {
-        outputStream.close()
-        crc32.reset()
+    /**
+     * 关闭当前条目的输出流。解压中途抛异常时 setOperationResult 不会被调用，调用方要在 finally 里调这个
+     */
+    fun closeOutputStream() {
+        val stream = outputStream ?: return
+        outputStream = null
+        try {
+            stream.close()
+        } catch (e: Exception) {
+            log.warn("Failed to close output stream for '{}': {}", fileOutputPath, e.message)
+        }
     }
 
     /**

@@ -89,6 +89,8 @@ object PakManager {
                 } catch (e: SevenZipException) {
                     archiveCallback.unsafeEntryError?.let { throw it }
                     throw e
+                } finally {
+                    archiveCallback.closeOutputStream()
                 }
             }
         }
