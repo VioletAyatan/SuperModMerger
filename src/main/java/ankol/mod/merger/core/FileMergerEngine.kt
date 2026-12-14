@@ -77,7 +77,7 @@ class FileMergerEngine(
             return
         }
         colorPrinter.cyan(t("ENGINE_FOUND_MODS_TO_MERGE", mergeableMods.size))
-        for ((index, modInfo) in mergeableMods.withIndex()) {
+        for ([index, modInfo] in mergeableMods.withIndex()) {
             colorPrinter.cyan("${index + 1}. ${modInfo.modName}")
         }
         // Start merge
@@ -116,20 +116,20 @@ class FileMergerEngine(
             colorPrinter.debug(t("ENGINE_GLOBAL_FIX_ENABLED"))
         }
         var fileIndex = 0
-        for ((fileEntryName, fileSources) in groupedModFiles) {
+        for ((fileEntryName, archiveFiles) in groupedModFiles) {
             fileIndex++
             totalProcessed++
             try {
                 // Single file processing
-                if (fileSources.size == 1) {
+                if (archiveFiles.size == 1) {
                     if (globalFixActive) {
-                        mergeSingleFile(fileEntryName, fileSources.first(), mergedDir) // Enable this for stress testing
+                        mergeSingleFile(fileEntryName, archiveFiles.first(), mergedDir) // Enable this for stress testing
                     } else {
-                        Tools.zeroCopy(fileSources.first().safeGetFilePath(), mergedDir.resolve(fileEntryName))
+                        Tools.zeroCopy(archiveFiles.first().safeGetFilePath(), mergedDir.resolve(fileEntryName))
                     }
                 } else {
                     // Exists in multiple mods, need to merge
-                    mergeFiles(fileEntryName, fileSources, mergedDir)
+                    mergeFiles(fileEntryName, archiveFiles, mergedDir)
                 }
             } catch (e: Exception) {
                 log.error(e.message, e)
@@ -241,7 +241,7 @@ class FileMergerEngine(
             val fileName = Tools.getEntryFileName(relPath)
 
             // Sequential merge: use data0.pak as reference if exists, then sequentially merge each mod
-            for ((i, fileCurrent) in fileSources.withIndex()) {
+            for ([i, fileCurrent] in fileSources.withIndex()) {
                 val currentModName = fileCurrent.getFirstArchiveFileName()
                 activeModName = currentModName
 

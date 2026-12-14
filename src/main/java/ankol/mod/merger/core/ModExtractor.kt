@@ -12,13 +12,18 @@ import ankol.mod.merger.tools.logger
 import org.apache.commons.lang3.Strings
 import java.nio.file.Path
 
+/**
+ * MOD解包器（解包MOD）
+ * @param mergeableMods 当前需要解压的mod信息
+ * @param extractTempDir 解压文件放置的临时目录路径
+ * @param baseModManager Base MOD Manager Responsible for operations related to the base MOD
+ * @param pakVariantSelector 同一 MOD 里多个 pak 有相同路径文件时的选择方式（默认控制台交互）
+ * @author Ankol
+ */
 class ModExtractor(
     private val mergeableMods: List<MergingModInfo>,
     private val extractTempDir: Path,
     private val baseModManager: BaseModManager,
-    /**
-     * 同一 MOD 里多个 pak 有相同路径文件时的选择方式（默认控制台交互）
-     */
     private val pakVariantSelector: PakVariantSelector = ConsolePakVariantSelector,
 ) {
     private val log = logger()

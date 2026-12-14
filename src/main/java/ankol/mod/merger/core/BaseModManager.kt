@@ -280,7 +280,7 @@ class BaseModManager(private val basePakDirPath: Path) : AutoCloseable {
     override fun close() {
         // 每个连接单独关，一个关失败（7z 抛的是 SevenZipException）不影响其余的
         if (::zipFileConnections.isInitialized) {
-            zipFileConnections.forEach { (pakName, inArchive) -> closeQuietly(pakName) { inArchive.close() } }
+            zipFileConnections.forEach { [pakName, inArchive] -> closeQuietly(pakName) { inArchive.close() } }
         }
         archiveStreams.forEach { inStream -> closeQuietly("file stream") { inStream.close() } }
         archiveStreams.clear()
