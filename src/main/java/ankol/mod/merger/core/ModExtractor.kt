@@ -1,5 +1,7 @@
 package ankol.mod.merger.core
 
+import ankol.mod.merger.api.PakVariantSelector
+import ankol.mod.merger.api.console.ConsolePakVariantSelector
 import ankol.mod.merger.core.files.ExtractedArchiveFile
 import ankol.mod.merger.domain.MergingModInfo
 import ankol.mod.merger.tools.ConsoleColorPrinter
@@ -13,7 +15,11 @@ import java.nio.file.Path
 class ModExtractor(
     private val mergeableMods: List<MergingModInfo>,
     private val extractTempDir: Path,
-    private val baseModManager: BaseModManager
+    private val baseModManager: BaseModManager,
+    /**
+     * 同一 MOD 里多个 pak 有相同路径文件时的选择方式（默认控制台交互）
+     */
+    private val pakVariantSelector: PakVariantSelector = ConsolePakVariantSelector,
 ) {
     private val log = logger()
 
@@ -49,7 +55,7 @@ class ModExtractor(
                 try {
                     val archiveName = mod.modName
                     val modTempDir = extractTempDir.resolve("${archiveName}${index}")
-                    return@map mod to PakManager.extractPak(archiveName, mod.modPath, modTempDir)
+                    return@map mod to PakManager.extractPakEntries(archiveName, mod.modPath, modTempDir)
                 } catch (e: Exception) {
                     log.error(t("ENGINE_EXTRACT_FAILED", mod.modName), e)
                     ErrorReporter.addErrorReport(mod.modName, t("ERROR_EXTRA_MOD_FAILED", e.message, mod.modPath))
@@ -59,8 +65,10 @@ class ModExtractor(
 
         val filesByPath = LinkedHashMap<String, GroupedModFile>()
         var correctionCount = 0
+        // 解压是并行的，选择可选 pak 需要用户交互，放在这里按 MOD 顺序逐个处理
         for (extracted in extractedMods) {
-            val (mod, extractedFiles) = extracted ?: continue
+            val (mod, entries) = extracted ?: continue
+            val extractedFiles = PakVariantResolver.resolve(mod.modName, entries, pakVariantSelector)
             correctionCount += groupExtractedFilesByPath(mod.modName, extractedFiles, filesByPath)
         }
         return ExtractionResult(filesByPath.values, correctionCount)

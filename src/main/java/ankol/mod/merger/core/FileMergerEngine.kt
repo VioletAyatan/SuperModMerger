@@ -3,7 +3,9 @@ package ankol.mod.merger.core
 import ankol.mod.merger.api.AssetConflictResolver
 import ankol.mod.merger.api.ColorPrinter
 import ankol.mod.merger.api.ConflictResolver
+import ankol.mod.merger.api.PakVariantSelector
 import ankol.mod.merger.api.console.ConsoleAssetConflictResolver
+import ankol.mod.merger.api.console.ConsolePakVariantSelector
 import ankol.mod.merger.core.files.InMemoryArchiveFile
 import ankol.mod.merger.core.files.ExtractedArchiveFile
 import ankol.mod.merger.domain.MergeContext
@@ -26,6 +28,7 @@ import kotlin.io.path.writeText
  * @param basePakDirPath Base mod file path (can be null)
  * @param conflictStrategy 冲突解决策略（默认控制台交互）
  * @param assetConflictResolver 资源冲突解决策略（默认控制台交互）
+ * @param pakVariantSelector 同一 MOD 里多个 pak 重叠时的选择方式（默认控制台交互）
  * @author Ankol
  */
 class FileMergerEngine(
@@ -42,6 +45,10 @@ class FileMergerEngine(
      * 节点删除决策策略
      */
     private val deletionPolicy: DeletionPolicy = MergeRules.builtinPolicy,
+    /**
+     * 同一 MOD 里多个 pak 有相同路径文件时的选择方式（默认控制台交互）
+     */
+    private val pakVariantSelector: PakVariantSelector = ConsolePakVariantSelector,
 ) {
     private val log = logger()
 
@@ -51,7 +58,7 @@ class FileMergerEngine(
     private val tempDir = Path(Tools.tempDir, "SuperModMergerTemp")
 
     private val baseModManager = BaseModManager(basePakDirPath)
-    private val modExtractor = ModExtractor(mergeableMods, tempDir, baseModManager)
+    private val modExtractor = ModExtractor(mergeableMods, tempDir, baseModManager, pakVariantSelector)
 
     // Statistics
     private var mergedCount = 0 // Successfully merged files (no conflicts)

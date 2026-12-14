@@ -16,7 +16,10 @@ class ExtractArchiveCallback(
     val inArchive: IInArchive,
     val pakPath: Path,
     val archiveNames: MutableList<String>,
-    val archiveFileMap: MutableMap<String, ExtractedArchiveFile>,
+    /**
+     * 解压出的文件条目。同一路径可能出现多次（例如一个压缩包里带了几套可选 pak），由调用方决定用哪个
+     */
+    val archiveFileEntries: MutableList<ExtractedArchiveFile>,
     val outputDir: Path,
     val nestedArchives: MutableList<Pair<String, Path>>
 ) : IArchiveExtractCallback {
@@ -90,12 +93,14 @@ class ExtractArchiveCallback(
         if (isArchiveFile(fileName)) {
             nestedArchives.add(fileName to fileOutputPath)
         } else {
-            archiveFileMap[fileEntryName] = ExtractedArchiveFile(
-                fileName,
-                fileEntryName,
-                archiveNames,
-                fileHash,
-                fileOutputPath
+            archiveFileEntries.add(
+                ExtractedArchiveFile(
+                    fileName,
+                    fileEntryName,
+                    archiveNames,
+                    fileHash,
+                    fileOutputPath
+                )
             )
         }
     }
