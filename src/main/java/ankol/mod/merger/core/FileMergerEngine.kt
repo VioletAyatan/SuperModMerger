@@ -7,6 +7,7 @@ import ankol.mod.merger.api.PakVariantSelector
 import ankol.mod.merger.api.console.ConsoleAssetConflictResolver
 import ankol.mod.merger.api.console.ConsolePakVariantSelector
 import ankol.mod.merger.core.files.InMemoryArchiveFile
+import ankol.mod.merger.constants.ErrorLevel
 import ankol.mod.merger.core.files.ExtractedArchiveFile
 import ankol.mod.merger.domain.MergeContext
 import ankol.mod.merger.domain.MergingModInfo
@@ -18,8 +19,6 @@ import ankol.mod.merger.tools.Localizations.t
 import java.nio.file.Path
 import kotlin.io.path.Path
 import kotlin.io.path.createDirectories
-import kotlin.io.path.readText
-import kotlin.io.path.writeText
 
 /**
  * File Merger Engine - Core logic for executing mod merging operations
@@ -151,7 +150,8 @@ class FileMergerEngine(
                 val vanillaFileContent = baseModManager.extractFileContent(relPath)
                 if (vanillaFileContent != null) {
                     val context = MergeContext(baseModManager, conflictStrategy, deletionPolicy = deletionPolicy)
-                    val merger = MergerFactory.getMerger(relPath, context)
+                    val merger = MergerFactory.getMerger(relPath, context, vanillaFileContent)
+                        ?.takeIf { it.countSyntaxErrors(vanillaFileContent) == 0 } // 原版本身解析不了时直接用 MOD 文件
 
                     if (merger != null) {
                         val fileName = Tools.getEntryFileName(relPath)
@@ -167,10 +167,9 @@ class FileMergerEngine(
                         val mergeResult = merger.merge(fileBase, fileCurrent)
                         val mergedContent = mergeResult.mergedContent
 
-                        // Write merge result
-                        val targetPath = mergedOutputDir.resolve(relPath)
-                        targetPath.parent.createDirectories()
-                        targetPath.writeText(mergedContent)
+                        // Write merge result, in the vanilla file's encoding
+                        val encoding = baseModManager.getFileEncoding(relPath) ?: fileCurrent.getEncoding()
+                        TextCodec.write(mergedOutputDir.resolve(relPath), mergedContent, encoding)
 
                         this.mergedCount++
                         collectNodeStatistics(context)
@@ -211,10 +210,25 @@ class FileMergerEngine(
         }
 
         val context = MergeContext(baseModManager, conflictStrategy, deletionPolicy = deletionPolicy)
-        val merger = MergerFactory.getMerger(relPath, context) // Get the appropriate merger
+        val vanillaFileContent: String? = if (baseModManager.isLoaded) baseModManager.extractFileContent(relPath) else null
+        // Get the appropriate merger; the content decides too (some .scr files are really JSON)
+        val merger = MergerFactory.getMerger(relPath, context, vanillaFileContent ?: fileSources.first().getContent())
 
         // Unsupported file types, let user choose which file to use
         if (merger == null) {
+            assetConflictResolver.chooseAsset(relPath, fileSources, mergedDir)
+            return
+        }
+
+        // 原版文件本身就解析不了（二进制、YAML 等），没法做三方合并，也让用户选
+        if (vanillaFileContent != null && merger.countSyntaxErrors(vanillaFileContent) > 0) {
+            colorPrinter.warning(t("ENGINE_VANILLA_UNPARSABLE", relPath))
+            ErrorReporter.addErrorReport(
+                ErrorLevel.WARNING,
+                "data0.pak",
+                relPath,
+                t("ENGINE_VANILLA_UNPARSABLE_REASON")
+            )
             assetConflictResolver.chooseAsset(relPath, fileSources, mergedDir)
             return
         }
@@ -225,15 +239,10 @@ class FileMergerEngine(
             // Support merge, start processing merge logic
             colorPrinter.cyan(t("ENGINE_MERGING_FILE", relPath, fileSources.size))
 
-            var vanillaFileContent: String? = null
-            if (baseModManager.isLoaded) {
-                vanillaFileContent = baseModManager.extractFileContent(relPath)
-            }
             val fileName = Tools.getEntryFileName(relPath)
 
             // Sequential merge: use data0.pak as reference if exists, then sequentially merge each mod
             for ((i, fileCurrent) in fileSources.withIndex()) {
-                val currentModPath = fileCurrent.safeGetFilePath()
                 val currentModName = fileCurrent.getFirstArchiveFileName()
                 activeModName = currentModName
 
@@ -253,7 +262,7 @@ class FileMergerEngine(
                         accumulatedContent = result.mergedContent
                     } else {
                         // No data0.pak reference file, use the first mod's content directly
-                        accumulatedContent = currentModPath.readText()
+                        accumulatedContent = fileCurrent.getContent()
                     }
                 } else {
                     // Subsequent mods, merge with current merge result
@@ -275,10 +284,9 @@ class FileMergerEngine(
                 }
             }
 
-            // Write final merge result
-            val targetPath = mergedDir.resolve(relPath)
-            targetPath.parent.createDirectories()
-            targetPath.writeText(accumulatedContent)
+            // Write final merge result, in the vanilla file's encoding (or the first mod's when there is no vanilla file)
+            val encoding = baseModManager.getFileEncoding(relPath) ?: fileSources.first().getEncoding()
+            TextCodec.write(mergedDir.resolve(relPath), accumulatedContent, encoding)
 
             this.mergedCount++
             collectNodeStatistics(context)

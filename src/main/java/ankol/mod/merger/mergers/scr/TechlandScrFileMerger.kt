@@ -631,6 +631,10 @@ class TechlandScrFileMerger(context: MergeContext) : AbstractFileMerger(context)
             ?: ((firstNodeStartIndex ?: container.stopTokenIndex) to false)
     }
 
+    override fun countSyntaxErrors(content: String): Int {
+        return countSyntaxErrorsWith(content, ::TechlandScriptLexer, ::TechlandScriptParser, { it.file() })
+    }
+
     private fun parseContent(content: String): ParsedResult<ScrContainerNode> {
         return parseContentWithTemplate(
             content = content,

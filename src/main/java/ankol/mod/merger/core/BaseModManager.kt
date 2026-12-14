@@ -6,6 +6,8 @@ import ankol.mod.merger.exception.ExitProcessException
 import ankol.mod.merger.tools.ConsoleColorPrinter
 import ankol.mod.merger.tools.Localizations.t
 import ankol.mod.merger.tools.SoftLruCache
+import ankol.mod.merger.tools.TextCodec
+import ankol.mod.merger.tools.TextEncoding
 import ankol.mod.merger.tools.Tools.getEntryFileName
 import ankol.mod.merger.tools.logger
 import net.sf.sevenzipjbinding.IInArchive
@@ -50,6 +52,7 @@ class BaseModManager(private val basePakDirPath: Path) : AutoCloseable {
 
     private data class CachedBaseFile(
         val content: String,
+        val encoding: TextEncoding = TextEncoding.UTF8,
     )
 
     /**
@@ -144,21 +147,35 @@ class BaseModManager(private val basePakDirPath: Path) : AutoCloseable {
         if (!isLoaded) {
             return null
         }
+        return getCachedFile(entryFilePath)?.content?.ifEmpty { null }
+    }
+
+    /**
+     * 原版文件的编码（按 BOM 判断），合并结果按这个编码写回
+     *
+     * @param entryFilePath Relative path of the file in the base MOD
+     * @return 原版文件的编码，原版没有这个文件时返回 null
+     */
+    fun getFileEncoding(entryFilePath: String): TextEncoding? {
+        return getCachedFile(entryFilePath)?.takeIf { it.content.isNotEmpty() }?.encoding
+    }
+
+    private fun getCachedFile(entryFilePath: String): CachedBaseFile? {
+        if (!isLoaded) {
+            return null
+        }
         val fileName = getEntryFileName(entryFilePath)
         val baseFile = indexedBaseModFileMap[fileName] ?: return null
 
         val fileEntryName = baseFile.archiveEntryName
         val cached = fileContentCache.get(fileEntryName)
         if (cached != null) {
-            return cached.content.ifEmpty { null }
+            return cached
         }
 
         val extracted = extractFileFromPak(baseFile.basePakName, baseFile)
         fileContentCache.put(fileEntryName, extracted)
-        if (extracted.content.isEmpty()) {
-            return null
-        }
-        return extracted.content
+        return extracted
     }
 
     /**
@@ -166,16 +183,15 @@ class BaseModManager(private val basePakDirPath: Path) : AutoCloseable {
      */
     private fun extractFileFromPak(basePakName: String, entryBaseFile: BaseFile): CachedBaseFile {
         val inArchive = zipFileConnections[basePakName] ?: throw IOException(t("BASE_MOD_FILE_NOT_FOUND", basePakName))
-        var content = ""
         ByteArrayOutputStream().use { os ->
             inArchive.extractSlow(entryBaseFile.archiveEntryIndex) { data ->
                 os.write(data)
                 data.size
             }
-            content = os.toString(Charsets.UTF_8)
+            // 原版文件按 BOM 解码，不合法的字节用替换字符代替（和原来 toString(UTF_8) 一样不会抛异常）
+            val decoded = TextCodec.decode(os.toByteArray(), strict = false)
+            return CachedBaseFile(decoded.text, decoded.encoding)
         }
-
-        return CachedBaseFile(content)
     }
 
     /**

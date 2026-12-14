@@ -38,11 +38,57 @@ abstract class AbstractFileMerger(val context: MergeContext) {
     ): ParsedResult<T> {
         val charStream = CharStreams.fromString(content)
         val lexer = lexerFactory(charStream)
+        // 词法错误（如无法识别的字符）也要报告，否则只能看到它连带出来的语法错误
+        lexer.addErrorListener(SyntaxErrorListener(context))
         val tokenStream = CommonTokenStream(lexer)
         val parser = parserFactory(tokenStream)
         parser.addErrorListener(SyntaxErrorListener(context))
         val parseTree = parseTreeFactory(parser)
         val astNode = astBuilder(tokenStream, parseTree)
         return ParsedResult(astNode, tokenStream)
+    }
+
+    /**
+     * 不报告任何错误地试解析一遍，返回词法和语法错误的总数。
+     *
+     * 用来判断原版文件本身能不能被这个合并器解析：原版就解析不了的文件（二进制、YAML 等扩展名是 .scr
+     * 但内容不是脚本的文件）不能做智能合并。默认返回 0，即不检查。
+     */
+    open fun countSyntaxErrors(content: String): Int = 0
+
+    /**
+     * [countSyntaxErrors] 的通用实现，子类只需提供各自的词法、语法和入口规则
+     */
+    protected fun <L : Lexer, P : Parser> countSyntaxErrorsWith(
+        content: String,
+        lexerFactory: (CharStream) -> L,
+        parserFactory: (CommonTokenStream) -> P,
+        parseTreeFactory: (P) -> ParseTree
+    ): Int {
+        // 二进制内容里会有 NUL 字符，脚本文本里不会出现
+        if (content.indexOf('\u0000') >= 0) {
+            return 1
+        }
+        var count = 0
+        val counter = object : BaseErrorListener() {
+            override fun syntaxError(
+                recognizer: Recognizer<*, *>?,
+                offendingSymbol: Any?,
+                line: Int,
+                charPositionInLine: Int,
+                msg: String?,
+                e: RecognitionException?
+            ) {
+                count++
+            }
+        }
+        val lexer = lexerFactory(CharStreams.fromString(content))
+        lexer.removeErrorListeners()
+        lexer.addErrorListener(counter)
+        val parser = parserFactory(CommonTokenStream(lexer))
+        parser.removeErrorListeners()
+        parser.addErrorListener(counter)
+        parseTreeFactory(parser)
+        return count
     }
 }

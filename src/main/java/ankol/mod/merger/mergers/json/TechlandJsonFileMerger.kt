@@ -366,6 +366,10 @@ class TechlandJsonFileMerger(context: MergeContext) : AbstractFileMerger(context
         return ""
     }
 
+    override fun countSyntaxErrors(content: String): Int {
+        return countSyntaxErrorsWith(content, ::JSONLexer, ::JSONParser, { it.json() })
+    }
+
     private fun parseContent(content: String): ParsedResult<BaseTreeNode> {
         return parseContentWithTemplate(
             content = content,

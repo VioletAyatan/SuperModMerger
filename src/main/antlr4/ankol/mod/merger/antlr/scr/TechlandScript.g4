@@ -74,6 +74,7 @@ statements
     | variableDecl
     | variableAssignDecl
     | externDecl
+    | exportDecl              // 少数原版脚本在 sub 函数体里写 export（如 gen_md_cor_90_shps.scr）
     | macroDecl
     | functionCallDecl
     ;

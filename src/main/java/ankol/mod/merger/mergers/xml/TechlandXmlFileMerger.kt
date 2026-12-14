@@ -532,6 +532,10 @@ class TechlandXmlFileMerger(context: MergeContext) : AbstractFileMerger(context)
         return modNode.attributes == originalNode.attributes
     }
 
+    override fun countSyntaxErrors(content: String): Int {
+        return countSyntaxErrorsWith(content, ::TechlandXMLLexer, ::TechlandXMLParser, { it.document() })
+    }
+
     /**
      * 解析字符串内容为ParseResult
      */

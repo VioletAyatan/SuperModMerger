@@ -1,5 +1,7 @@
 package ankol.mod.merger.core.files
 
+import ankol.mod.merger.tools.TextCodec
+import ankol.mod.merger.tools.TextEncoding
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -19,8 +21,18 @@ class ExtractedArchiveFile(
     var filePath: Path? = null
 ) : AbstractArchiveFile(fileName, fileEntryName, archiveFileName) {
 
+    /**
+     * 按文件开头的 BOM 解码（没有 BOM 时按 UTF-8），返回的内容不含 BOM
+     */
     override fun getContent(): String {
-        return filePath?.let { Files.readString(it) } ?: throw IllegalArgumentException("Error, fullPathName is null")
+        return TextCodec.decode(Files.readAllBytes(safeGetFilePath())).text
+    }
+
+    /**
+     * 文件原来的编码，合并结果按这个编码写回
+     */
+    fun getEncoding(): TextEncoding {
+        return TextCodec.detect(safeGetFilePath())
     }
 
     /**

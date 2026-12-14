@@ -16,7 +16,7 @@ class SyntaxErrorListener(val context: MergeContext) : ANTLRErrorListener {
 
     override fun syntaxError(
         recognizer: Recognizer<*, *>,
-        offendingSymbol: Any,
+        offendingSymbol: Any?, // 词法错误时 ANTLR 传入 null
         line: Int,
         charPositionInLine: Int,
         msg: String,
