@@ -23,6 +23,10 @@ class ScrContainerNode(
      * 参数列表
      */
     val arguments: List<String> = emptyList(),
+    /**
+     * 函数块块头（`Name(参数...)`）最后一个 token 即右括号的下标，不是函数块时为 -1
+     */
+    val headerStopTokenIndex: Int = -1,
 ) : AbstractScrNode(signature, startTokenIndex, stopTokenIndex, line, tokenStream) {
     private val log = logger()
 
@@ -36,13 +40,56 @@ class ScrContainerNode(
     val childrens: MutableMap<String, BaseTreeNode> = LinkedHashMap()
 
     /**
+     * 函数块的块头，不是函数块时为 null
+     */
+    val header: ScrBlockHeaderNode? by lazy(LazyThreadSafetyMode.NONE) {
+        if (nodeType != ScrNodeType.FUN_BLOCK || headerStopTokenIndex < startTokenIndex) {
+            return@lazy null
+        }
+        ScrBlockHeaderNode(this)
+    }
+
+    /**
      * 添加子节点
+     *
+     * 签名已被占用时（例如同一个块里两条一模一样的 `use` 语句），后来的节点改用 `签名~dup序号` 作为键，
+     * 不会覆盖前一个节点；这类节点在合并时按 [duplicateBaseOf] 还原的签名归为同一个家族对齐。
      */
     fun addChild(node: BaseTreeNode) {
         if (childrens.contains(node.signature)) {
             log.debug("Repeatable siginature detected: [${node.signature}] Line: ${node.line} SourceText: ${node.sourceText}.")
+            var index = 1
+            while (childrens.contains("${node.signature}$DUPLICATE_MARK$index")) {
+                index++
+            }
+            node.signature = "${node.signature}$DUPLICATE_MARK$index"
         }
         childrens[node.signature] = node
+    }
+
+    companion object {
+        /**
+         * 重复签名的后缀标记
+         */
+        const val DUPLICATE_MARK: String = "~dup"
+
+        /**
+         * 去掉 [addChild] 为重复签名加的后缀，得到原来的签名
+         *
+         * @param signature 节点签名
+         * @return 原来的签名，没有后缀时原样返回
+         */
+        fun duplicateBaseOf(signature: String): String {
+            val markIndex = signature.lastIndexOf(DUPLICATE_MARK)
+            if (markIndex < 0) {
+                return signature
+            }
+            val suffix = signature.substring(markIndex + DUPLICATE_MARK.length)
+            if (suffix.isEmpty() || !suffix.all { it.isDigit() }) {
+                return signature
+            }
+            return signature.substring(0, markIndex)
+        }
     }
 
     override fun printTree(indent: String) {

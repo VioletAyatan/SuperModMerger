@@ -185,3 +185,41 @@
 
 - 严重第 1、3 条和上面新问题 1、2 已有真实文件可复现，优先修。改完可以用同一个测试包重跑，对比 `inventory.scr`、`frame_script_game.scr` 和 MSI 的行为树 XML。
 - 「已复现」的问题都可以改写成不依赖游戏文件的单元测试；真实数据部分可以用 `RealDataRegressionTest` 覆盖。
+
+## 修复情况（2026-12-14）
+
+严重问题 #1~#6 和真实数据里发现的三个新问题都已修复，见 CHANGELOG 1.7.2-SNAPSHOT。改法写在 [merge-design.md](./merge-design.md) 第 2、4、6、7 节。
+
+### 新增测试（只用手写片段，不含游戏文件）
+
+- `XmlSignatureMergeTest`（9 个）、`ScrRealDataIssuesTest`（15 个）、`JsonInsertMergeTest`（5 个），其中 25 个在修复前的代码上失败，其余 4 个是防止误改的对照用例。
+- `ScrBlockHeaderMergeTest` 原先 31 个失败（作者预先写好的块头规格），现在全部通过；原来 `@Ignore` 的 `headerChangeAfterABlockInsertedInTheMiddleOfAFamily` 也已通过并启用。
+- `mvn clean test` 只剩 `TechlandSyntaxTest`、`TechlandSimpleTest` 两个失败，它们需要本机安装游戏，修复前就失败。
+
+### 用真实原版文件做的测试 MOD
+
+在原版文件上直接修改做成 MOD（文件只留在云端测试目录，没有提交），修复前后各跑一遍：
+
+| 场景 | 文件 | 修复前 | 修复后 |
+| --- | --- | --- | --- |
+| 两个 MOD 各改一个语言条目的文本（#2） | `rmlassets/language.xml` | 两处改动都丢 | 正确 |
+| 在对象开头新增键，另一个 MOD 改值（#6） | `rmlassets/outpost_config.json` | 新键位置错、JSON 非法 | 正确 |
+| 字符串里去掉一个空格（#5） | `scripts/dw_weather_ff.scr` | 正确（单个 MOD 直接采用） | 正确 |
+| 两个 MOD 改不同 sub 里的同名方法引用（#4） | `scripts/detectablesconfig.scr` | 正确 | 正确 |
+| 两个 MOD 各加一个指令重载 | `characters/animations/config/anim_actions.def` | 内容对，行尾多空格、换行混用 | 正确 |
+| 在第三条重复的 import 后面加一行 | `renderloop/scripts/gbuffer_fill.ppfx` | 内容对，行尾多空格、换行混用 | 正确 |
+| 两个 MOD 各改同一块里的一条 `use Money_Low` | `scripts/inventory/loot/lootpools_ft.loot` | 新旧两行都在 | 正确 |
+| 一个 MOD 改物品块头和块内，另一个改另一个物品块头 | `scripts/inventory/inventory.scr` | 两处块头改动都丢 | 正确 |
+| 一个 MOD 改重复声明中的一行，另一个删掉两行（两种顺序） | `scripts/frame_script_game.scr` | 丢行、错位、询问 1 次 | 正确（按 RESTORE 补回） |
+
+原版里没有同一个块内重复的方法引用或宏，所以 #4 的这两种写法只能靠手写片段测试。扫描全部原版脚本时找到 3490 处签名完全相同的兄弟节点（3410 条 `use`、67 条预处理指令、7 条 import、5 个宏、1 个 export），修复前这些节点只剩最后一个参与合并。
+
+### 真实数据回归和 24 个 MOD 重跑
+
+- `RealDataRegressionTest` 对比修复前的结果（22083 个用例）：没有用例从对变错；mods 阶段 2 个、synthetic 阶段 78 个从错变对。测试自带的对比原来按用例名匹配，同名用例会互相顶替，报出 5 个假回归，已改成按出现次序区分。
+- 24 个 MOD 重跑：冲突数（15）、成功合并的文件数（25）、补回的节点数（28）都没变。内容上只有两个文件不同，都是预期的修复：`frame_script_game.scr` 不再丢行、错位，`inventory.scr` 保留了 MSI 改的块头类别。另有 9 个文件只是换行统一成 CRLF、去掉了合并时多加的行尾空格。
+
+### 没有改的地方
+
+- 默认删除规则 RESTORE 会补回 MSI 删掉的 `BundleItems` 和 `use PickupSounds_Default()`，这是设计如此。想保留删除，需要在 merge-rules.json 里写 DELETE 规则。
+- 中等和低优先级问题（例如一个压缩包里有多个 pak 时只取 dataSET3、Linux 下 7z 依赖）这次没有动。

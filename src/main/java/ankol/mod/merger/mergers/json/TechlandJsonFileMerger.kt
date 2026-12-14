@@ -45,6 +45,11 @@ class TechlandJsonFileMerger(context: MergeContext) : AbstractFileMerger(context
     private val newNodes = ArrayList<NewNodeRecord>()
 
     /**
+     * 累积文件使用的换行符，新增节点的文本沿用它，避免在 CRLF 文件里混进单独的 LF
+     */
+    private var lineSeparator = "\n"
+
+    /**
      * 原始基准MOD对应文件的语法树
      */
     private var vanillaRootNode: BaseTreeNode? = null
@@ -56,7 +61,9 @@ class TechlandJsonFileMerger(context: MergeContext) : AbstractFileMerger(context
             if (parsedResult != null) {
                 vanillaRootNode = parsedResult.astNode
             }
-            val baseResult = parseContent(accumulatedFile.getContent())
+            val accumulatedContent = accumulatedFile.getContent()
+            lineSeparator = if (accumulatedContent.contains("\r\n")) "\r\n" else "\n"
+            val baseResult = parseContent(accumulatedContent)
             val modResult = parseContent(incomingModFile.getContent())
             val baseRoot = baseResult.astNode
             val modRoot = modResult.astNode
@@ -269,56 +276,94 @@ class TechlandJsonFileMerger(context: MergeContext) : AbstractFileMerger(context
             }
         }
 
-        // 处理新增节点
+        // 处理新增节点：插在已有兄弟后面的逐个插入；插在开头的按容器分组，一次写入，保证逗号正确
+        val leadingInserts = LinkedHashMap<BaseTreeNode, MutableList<BaseTreeNode>>()
         for (record in newNodes) {
-            val parentContainer = record.parentContainer
-            val newNode = record.newNode
             val previousSibling = record.previousSibling
-
             if (previousSibling != null) {
-                // 在前一个兄弟节点后插入
-                val insertText = buildInsertText(newNode, false)
-                rewriter.insertAfter(previousSibling.stopTokenIndex, insertText)
+                val indent = leadingIndent(previousSibling) ?: (containerIndent(record.parentContainer) + INDENT_UNIT)
+                rewriter.insertAfter(previousSibling.stopTokenIndex, ",$lineSeparator$indent${record.newNode.sourceText}")
             } else {
-                // 作为第一个子节点插入
-                val insertText = buildInsertText(newNode, true)
-                when (parentContainer) {
-                    is JsonContainerNode -> {
-                        // 在对象的左花括号后插入
-                        rewriter.insertAfter(parentContainer.startTokenIndex, insertText)
-                    }
-
-                    is JsonArrayNode -> {
-                        // 在数组的左方括号后插入
-                        rewriter.insertAfter(parentContainer.startTokenIndex, insertText)
-                    }
-                }
+                leadingInserts.getOrPut(record.parentContainer) { mutableListOf() }.add(record.newNode)
             }
+        }
+        for ((container, inserted) in leadingInserts) {
+            rewriter.insertAfter(container.startTokenIndex, buildLeadingInsertText(container, inserted))
         }
 
         return rewriter.text
     }
 
     /**
-     * 构建插入文本
+     * 构建插在容器开头的文本。
+     *
+     * 多个新节点之间用逗号分隔；容器里原本就有子节点时，最后一个新节点后面也要补逗号。
+     * 缩进沿用容器第一个子节点的缩进，容器为空时用容器缩进加一级。
+     *
+     * @param container 父容器（对象或数组）
+     * @param inserted 按顺序插入的新节点
+     * @return 紧跟在左括号后面的插入文本
      */
-    private fun buildInsertText(
-        newNode: BaseTreeNode,
-        isFirstChild: Boolean
-    ): String {
-        val nodeText = newNode.sourceText
-
-        return when {
-            isFirstChild -> {
-                // 第一个子节点，添加换行和缩进
-                "\n    $nodeText"
-            }
-
-            else -> {
-                // 后续子节点，添加逗号、换行和缩进
-                ",\n    $nodeText"
-            }
+    private fun buildLeadingInsertText(container: BaseTreeNode, inserted: List<BaseTreeNode>): String {
+        val existingChildren = childrenOf(container)
+        val firstChild = existingChildren.firstOrNull()
+        val indent = firstChild?.let { child: BaseTreeNode -> leadingIndent(child) } ?: (containerIndent(container) + INDENT_UNIT)
+        val text = inserted.joinToString(",") { node: BaseTreeNode -> "$lineSeparator$indent${node.sourceText}" }
+        if (firstChild != null) {
+            return "$text,"
         }
+        return text + lineSeparator + containerIndent(container)
+    }
+
+    /**
+     * 容器现有的子节点
+     */
+    private fun childrenOf(container: BaseTreeNode): List<BaseTreeNode> {
+        return when (container) {
+            is JsonContainerNode -> container.childrens.values.toList()
+            is JsonArrayNode -> container.getElements()
+            else -> emptyList()
+        }
+    }
+
+    /**
+     * 节点所在行的缩进。节点前面的隐藏空白里没有换行（与上一个节点同一行）时返回 null。
+     *
+     * @param node 节点
+     * @return 缩进文本，或 null
+     */
+    private fun leadingIndent(node: BaseTreeNode): String? {
+        val previous = node.startTokenIndex - 1
+        if (previous < 0) {
+            return null
+        }
+        val text = node.tokenStream.get(previous).text ?: return null
+        val lineBreak = text.lastIndexOf('\n')
+        if (lineBreak < 0 || text.isNotBlank()) {
+            return null
+        }
+        return text.substring(lineBreak + 1)
+    }
+
+    /**
+     * 容器自身所在行的缩进。容器是键值对的值时，取键值对的缩进。
+     *
+     * @param container 容器
+     * @return 缩进文本，取不到时为空串
+     */
+    private fun containerIndent(container: BaseTreeNode): String {
+        val tokens = container.tokenStream
+        var index = container.startTokenIndex - 1
+        while (index >= 0) {
+            val text = tokens.get(index).text ?: return ""
+            val lineBreak = text.lastIndexOf('\n')
+            if (lineBreak >= 0) {
+                val tail = text.substring(lineBreak + 1)
+                return if (tail.isBlank()) tail else ""
+            }
+            index--
+        }
+        return ""
     }
 
     private fun parseContent(content: String): ParsedResult<BaseTreeNode> {
@@ -334,5 +379,11 @@ class TechlandJsonFileMerger(context: MergeContext) : AbstractFileMerger(context
             }
         )
     }
-}
 
+    companion object {
+        /**
+         * 取不到现有缩进时，每层缩进使用的空白
+         */
+        private const val INDENT_UNIT = "    "
+    }
+}

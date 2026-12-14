@@ -60,6 +60,11 @@ class TechlandXmlFileMerger(context: MergeContext) : AbstractFileMerger(context)
     private val newNodes = arrayListOf<XmlNewNode>()
 
     /**
+     * 累积文件使用的换行符，新增节点的文本沿用它，避免在 CRLF 文件里混进单独的 LF
+     */
+    private var lineSeparator = "\n"
+
+    /**
      * 已确认删除的节点
      */
     private val deletionRecords = arrayListOf<DeletionRecord>()
@@ -84,7 +89,9 @@ class TechlandXmlFileMerger(context: MergeContext) : AbstractFileMerger(context)
                 vanillaRootNode = parsedResult.astNode
             }
             // 解析base和mod文件
-            val baseResult = parseContent(accumulatedFile.getContent())
+            val accumulatedContent = accumulatedFile.getContent()
+            lineSeparator = if (accumulatedContent.contains("\r\n")) "\r\n" else "\n"
+            val baseResult = parseContent(accumulatedContent)
             val modResult = parseContent(incomingModFile.getContent())
             val baseRoot = baseResult.astNode
             val modRoot = modResult.astNode
@@ -178,11 +185,9 @@ class TechlandXmlFileMerger(context: MergeContext) : AbstractFileMerger(context)
                     if (accumulatedNode is XmlContainerNode && modNode is XmlContainerNode) {
                         deepCompare(vanillaNode as? XmlContainerNode, accumulatedNode, modNode, "$containerPath/$signature")
                     }
-                    //叶子节点，对比属性
+                    //叶子节点，对比属性和文本
                     else if (accumulatedNode is XmlLeafNode && modNode is XmlLeafNode) {
-                        val baseAttr = accumulatedNode.attributes
-                        val modAttr = modNode.attributes
-                        if (baseAttr != modAttr && !isNodeSameAsOriginalBaseMod(vanillaNode, modNode)) {
+                        if (!isSameLeafValue(accumulatedNode, modNode) && !isNodeSameAsOriginalBaseMod(vanillaNode, modNode)) {
                             // 属性不同且当前 MOD 改过：冲突提示中累积侧的 MOD 名是该节点当前内容的来源
                             val nodeKey = buildNodeKey(containerPath, signature)
                             val record = ConflictRecord(
@@ -231,7 +236,7 @@ class TechlandXmlFileMerger(context: MergeContext) : AbstractFileMerger(context)
         if (range.mode == FamilyDiff3.RangeMode.KEEP_ACCUMULATED) {
             return
         }
-        val separator = "\n" + leadingIndent(range.accumulated.first())
+        val separator = lineSeparator + leadingIndent(range.accumulated.first())
         val record = ConflictRecord(
             context.currentFileName,
             context.accumulatedModName,
@@ -354,7 +359,7 @@ class TechlandXmlFileMerger(context: MergeContext) : AbstractFileMerger(context)
         val rewriter = TokenStreamRewriter(baseResult.tokenStream)
         // 所有插入操作实际落点的 token 下标，删除范围不能吞掉这些插入
         val insertIndices = newNodes.mapTo(HashSet()) { record: XmlNewNode ->
-            record.previousSibling?.let { sibling: XmlNode -> sibling.stopTokenIndex + 1 } ?: closingTagIndex(record.parentContainer)
+            record.previousSibling?.let { sibling: XmlNode -> sibling.stopTokenIndex + 1 } ?: leadingInsertIndex(record.parentContainer)
         }
         val deletionStart = { node: BaseTreeNode -> deletionStartIndex(baseResult.tokenStream, node, insertIndices) }
 
@@ -373,15 +378,26 @@ class TechlandXmlFileMerger(context: MergeContext) : AbstractFileMerger(context)
         }
 
         // 处理新增节点的插入
+        // 没有锚点的新节点插在容器第一个子节点之前，同一容器的多个合并成一次插入，保持文件中的原有顺序
+        val leadingInserts = LinkedHashMap<XmlContainerNode, StringBuilder>()
         for (record in newNodes) {
             val previousSibling = record.previousSibling
             val newNode = record.newNode
-            //有兄弟节点，插在兄弟节点后面
+            //有兄弟节点，插在兄弟节点后面，缩进与兄弟节点相同
             if (previousSibling != null) {
                 // 用 insertAfter 插入，同一节点后的多个新节点能保持文件中的原有顺序
-                rewriter.insertAfter(previousSibling.stopTokenIndex, "\n${newNode.sourceText}")
+                rewriter.insertAfter(previousSibling.stopTokenIndex, "$lineSeparator${leadingIndent(previousSibling)}${newNode.sourceText}")
             } else {
-                rewriter.insertBefore(closingTagIndex(record.parentContainer), "${newNode.sourceText}\n")
+                leadingInserts.getOrPut(record.parentContainer) { StringBuilder() }.append(newNode.sourceText).append(lineSeparator)
+            }
+        }
+        for ((container, text) in leadingInserts) {
+            val firstChild = container.children.minByOrNull { child: XmlNode -> child.startTokenIndex }
+            if (firstChild != null) {
+                // 第一个子节点前面已有它的缩进，新节点之后补上同样的缩进
+                rewriter.insertBefore(firstChild.startTokenIndex, "$text${leadingIndent(firstChild)}")
+            } else {
+                rewriter.insertBefore(closingTagIndex(container), text.toString())
             }
         }
 
@@ -394,6 +410,14 @@ class TechlandXmlFileMerger(context: MergeContext) : AbstractFileMerger(context)
             rewriter.delete(deletionStart(node), node.stopTokenIndex)
         }
         return rewriter.text
+    }
+
+    /**
+     * 没有锚点的新节点在累积结果中的插入位置：容器第一个子节点的起点，没有子节点时为结束标签
+     */
+    private fun leadingInsertIndex(container: XmlContainerNode): Int {
+        val firstChild = container.children.minByOrNull { child: XmlNode -> child.startTokenIndex }
+        return firstChild?.startTokenIndex ?: closingTagIndex(container)
     }
 
     /**
@@ -456,7 +480,7 @@ class TechlandXmlFileMerger(context: MergeContext) : AbstractFileMerger(context)
     }
 
     /**
-     * 节点的规范化文本：签名、按名称排序的属性，以及子节点的规范化文本；没有属性的叶子节点使用去掉空白的原文
+     * 节点的规范化文本：签名、按名称排序的属性，以及子节点的规范化文本；叶子节点再加上文本内容
      */
     private fun canonicalText(node: XmlNode): String {
         val builder = StringBuilder(node.signature).append(node.attributes.toSortedMap())
@@ -466,10 +490,17 @@ class TechlandXmlFileMerger(context: MergeContext) : AbstractFileMerger(context)
                 builder.append(canonicalText(child)).append(';')
             }
             builder.append('}')
-        } else if (node.attributes.isEmpty()) {
-            builder.append(withoutWhitespace(node.sourceText))
+        } else if (node is XmlLeafNode) {
+            builder.append('"').append(node.text).append('"')
         }
         return builder.toString()
+    }
+
+    /**
+     * 两个叶子节点的值是否相同：属性和文本内容都相同
+     */
+    private fun isSameLeafValue(first: XmlLeafNode, second: XmlLeafNode): Boolean {
+        return first.attributes == second.attributes && first.text == second.text
     }
 
     /**
@@ -494,6 +525,9 @@ class TechlandXmlFileMerger(context: MergeContext) : AbstractFileMerger(context)
         if (originalNode == null) {
             // 原始基准MOD中不存在这个节点
             return false
+        }
+        if (modNode is XmlLeafNode && originalNode is XmlLeafNode) {
+            return isSameLeafValue(modNode, originalNode)
         }
         return modNode.attributes == originalNode.attributes
     }
