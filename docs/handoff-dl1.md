@@ -22,7 +22,7 @@
 6. 纯删除走 `merge-rules.json` 的删除规则（XML 也一样，默认 RESTORE 补回）；
 7. 数量没变、但 diff 认为有增删时（例如值整体后移一位），按位置理解为原地修改。
 
-另外 XML 现在也支持删除检测，规则与 SCR 共用（字段说明见 `src/main/resources/rules/merge-rules.schema.json`）。
+另外 XML 现在也支持删除检测，规则与 SCR 共用（字段说明见 `../src/main/resources/schemas/merge-rules.schema.json`）。
 
 ## 2. 需要确认的问题
 

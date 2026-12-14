@@ -13,7 +13,7 @@
 | `mergers/NodeSpan.kt` | 作为整体处理的一段节点（整段替换、整段冲突） |
 | `mergers/scr/ScrRepeatedNodeAligner.kt` | SCR 的家族划分 |
 | `domain/MergeContext.kt` | 一个文件整个合并过程共用的上下文和记录（MergedHistory） |
-| `rules/` | 删除规则，配置说明见 `src/main/resources/rules/merge-rules.schema.json` |
+| `rules/` | 删除规则，配置说明见 `../src/main/resources/schemas/merge-rules.schema.json` |
 
 ## 1. 顺序合并
 
