@@ -188,7 +188,7 @@
 
 ## 修复情况（2026-12-14）
 
-严重问题 #1~#6 和真实数据里发现的三个新问题都已修复，见 CHANGELOG 1.7.2-SNAPSHOT。改法写在 [merge-design.md](./merge-design.md) 第 2、4、6、7 节。
+严重问题 #1~#6 和真实数据里发现的三个新问题都已修复，见 CHANGELOG 1.7.2。改法写在 [merge-design.md](./merge-design.md) 第 2、4、6、7 节。
 
 ### 新增测试（只用手写片段，不含游戏文件）
 

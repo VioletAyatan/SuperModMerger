@@ -6,10 +6,10 @@ import ankol.mod.merger.exception.ExitProcessException
 import ankol.mod.merger.tools.ConsoleColorPrinter
 import ankol.mod.merger.tools.Localizations.t
 import ankol.mod.merger.tools.SoftLruCache
-import ankol.mod.merger.tools.TextCodec
-import ankol.mod.merger.tools.TextEncoding
 import ankol.mod.merger.tools.Tools.getEntryFileName
 import ankol.mod.merger.tools.logger
+import ankol.mod.merger.tools.text.TextCodex
+import ankol.mod.merger.tools.text.TextEncoding
 import net.sf.sevenzipjbinding.IInArchive
 import net.sf.sevenzipjbinding.SevenZip
 import net.sf.sevenzipjbinding.impl.RandomAccessFileInStream
@@ -51,8 +51,8 @@ class BaseModManager(private val basePakDirPath: Path) : AutoCloseable {
     private val fileContentCache = SoftLruCache<String, CachedBaseFile>(2048)
 
     private data class CachedBaseFile(
-        val content: String,
-        val encoding: TextEncoding = TextEncoding.UTF8,
+        val content: String, //文件内容
+        val encoding: TextEncoding = TextEncoding.UTF8, //文件编码
     )
 
     /**
@@ -89,7 +89,14 @@ class BaseModManager(private val basePakDirPath: Path) : AutoCloseable {
         }
         this.isLoaded = true
         val timetake = System.currentTimeMillis() - startTime
-        ConsoleColorPrinter.success(t("BASE_MOD_INDEXED_FILES", basePakDirPath.fileName, indexedBaseModFileMap.size, timetake))
+        ConsoleColorPrinter.success(
+            t(
+                "BASE_MOD_INDEXED_FILES",
+                basePakDirPath.fileName,
+                indexedBaseModFileMap.size,
+                timetake
+            )
+        )
     }
 
     /**
@@ -139,7 +146,7 @@ class BaseModManager(private val basePakDirPath: Path) : AutoCloseable {
      */
     private fun indexBasePack(archiveConnection: Map<String, IInArchive>): MutableMap<String, BaseFile> {
         val pakIndexMap = HashMap<String, BaseFile>()
-        archiveConnection.forEach { (pakName, inArchive) ->
+        archiveConnection.forEach { [pakName, inArchive] ->
             inArchive.simpleInterface.archiveItems.forEach { archiveEntry: ISimpleInArchiveItem ->
                 if (!archiveEntry.isFolder) {
                     val archiveEntryName = archiveEntry.path.replace('\\', '/')
@@ -196,10 +203,10 @@ class BaseModManager(private val basePakDirPath: Path) : AutoCloseable {
         if (cached != null) {
             return cached
         }
-
-        val extracted = extractFileFromPak(baseFile.basePakName, baseFile)
-        fileContentCache.put(fileEntryName, extracted)
-        return extracted
+        //解压出来的文件放入缓存中，下次再取不用去读硬盘
+        val extractedFile = extractFileFromPak(baseFile.basePakName, baseFile)
+        fileContentCache.put(fileEntryName, extractedFile)
+        return extractedFile
     }
 
     /**
@@ -213,8 +220,8 @@ class BaseModManager(private val basePakDirPath: Path) : AutoCloseable {
                 data.size
             }
             // 原版文件按 BOM 解码，不合法的字节用替换字符代替（和原来 toString(UTF_8) 一样不会抛异常）
-            val decoded = TextCodec.decode(os.toByteArray(), strict = false)
-            return CachedBaseFile(decoded.text, decoded.encoding)
+            (val text, val encoding) = TextCodex.decode(os.toByteArray(), strict = false)
+            return CachedBaseFile(text, encoding)
         }
     }
 

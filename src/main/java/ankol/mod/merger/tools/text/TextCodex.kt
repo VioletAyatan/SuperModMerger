@@ -1,43 +1,28 @@
-package ankol.mod.merger.tools
+package ankol.mod.merger.tools.text
 
 import java.nio.ByteBuffer
-import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
 import java.nio.file.Files
 import java.nio.file.Path
 
 /**
- * 文本文件的编码，按文件开头的 BOM 判断。
- *
- * 游戏里大部分脚本是不带 BOM 的 UTF-8，少数（如 panel/icons_*.scr）是带 BOM 的 UTF-16LE，
- * 合并后要按原来的编码写回去，否则游戏读到的就是另一种编码的文件。
- */
-enum class TextEncoding(val charset: Charset, private val bom: ByteArray) {
-    UTF8(Charsets.UTF_8, byteArrayOf()),
-    UTF8_BOM(Charsets.UTF_8, byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())),
-    UTF16LE(Charsets.UTF_16LE, byteArrayOf(0xFF.toByte(), 0xFE.toByte())),
-    UTF16BE(Charsets.UTF_16BE, byteArrayOf(0xFE.toByte(), 0xFF.toByte()));
-
-    val bomSize: Int get() = bom.size
-
-    internal fun bomBytes(): ByteArray = bom.copyOf()
-
-    internal fun matches(bytes: ByteArray): Boolean =
-        bom.isNotEmpty() && bytes.size >= bom.size && bom.indices.all { bytes[it] == bom[it] }
-}
-
-/**
  * 按 BOM 读写文本，读出的字符串不含 BOM。
  */
-object TextCodec {
-
-    /** 按开头的 BOM 判断编码，没有 BOM 的当作 UTF-8 */
+object TextCodex {
+    /**
+     * 判断文件内容编码类型
+     * @param bytes 字节数组
+     */
     fun detect(bytes: ByteArray): TextEncoding {
         // UTF-8 BOM 有 3 个字节，先判断它，再判断 2 个字节的 UTF-16 BOM
         return listOf(TextEncoding.UTF8_BOM, TextEncoding.UTF16LE, TextEncoding.UTF16BE)
             .firstOrNull { it.matches(bytes) } ?: TextEncoding.UTF8
     }
 
+    /**
+     * 判断文件内容编码类型
+     * @param path 文件路径
+     */
     fun detect(path: Path): TextEncoding {
         val head = Files.newInputStream(path).use { it.readNBytes(3) }
         return detect(head)
@@ -71,5 +56,3 @@ object TextCodec {
     }
 }
 
-/** 解码后的文本和它原来的编码 */
-data class DecodedText(val text: String, val encoding: TextEncoding)

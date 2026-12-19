@@ -10,12 +10,11 @@ import ankol.mod.merger.mergers.ConflictRecord
 import ankol.mod.merger.mergers.DeletionRecord
 import ankol.mod.merger.mergers.scr.TechlandScrFileMerger
 import ankol.mod.merger.tools.ErrorReporter
-import ankol.mod.merger.tools.TextCodec
-import ankol.mod.merger.tools.TextEncoding
 import ankol.mod.merger.tools.Tools
+import ankol.mod.merger.tools.text.TextCodex
+import ankol.mod.merger.tools.text.TextEncoding
 import org.junit.After
 import org.junit.Test
-import java.nio.charset.CharacterCodingException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.zip.ZipEntry
@@ -49,7 +48,7 @@ class NonScriptScrFileTest {
         }
     }
 
-    private fun utf16(text: String) = TextCodec.encode(text, TextEncoding.UTF16LE)
+    private fun utf16(text: String) = TextCodex.encode(text, TextEncoding.UTF16LE)
 
     private object AcceptMod : ConflictResolver {
         override fun resolveConflict(conflicts: MutableList<ConflictRecord>) {
@@ -64,16 +63,16 @@ class NonScriptScrFileTest {
     @Test
     fun textCodecKeepsTheEncodingAndBom() {
         for (encoding in TextEncoding.entries) {
-            val bytes = TextCodec.encode("Icon(\"a\", 1)\r\n", encoding)
-            val decoded = TextCodec.decode(bytes)
+            val bytes = TextCodex.encode("Icon(\"a\", 1)\r\n", encoding)
+            val decoded = TextCodex.decode(bytes)
             assertEquals(encoding, decoded.encoding)
             assertEquals("Icon(\"a\", 1)\r\n", decoded.text)
-            assertContentEquals(bytes, TextCodec.encode(decoded.text, decoded.encoding))
+            assertContentEquals(bytes, TextCodex.encode(decoded.text, decoded.encoding))
         }
         // MOD 文件里不合法的 UTF-8 和原来一样抛异常，原版文件用替换字符
         val broken = byteArrayOf('a'.code.toByte(), 0xC3.toByte(), 0x28)
-        assertFailsWith<CharacterCodingException> { TextCodec.decode(broken) }
-        assertEquals("a�(", TextCodec.decode(broken, strict = false).text)
+        assertFailsWith<CharacterCodingException> { TextCodex.decode(broken) }
+        assertEquals("a�(", TextCodex.decode(broken, strict = false).text)
     }
 
     @Test
@@ -173,7 +172,7 @@ class NonScriptScrFileTest {
         ZipFile(output.toFile()).use { zip ->
             fun bytes(name: String) = zip.getInputStream(zip.getEntry(name)).use { it.readBytes() }
 
-            val iconsOut = TextCodec.decode(bytes(icons))
+            val iconsOut = TextCodex.decode(bytes(icons))
             assertEquals(TextEncoding.UTF16LE, iconsOut.encoding, "UTF-16 文件要按原编码写回")
             assertTrue(iconsOut.text.contains("Icon(\"a\", 10)"), iconsOut.text)
             assertTrue(iconsOut.text.contains("Icon(\"b\", 20)"), iconsOut.text)

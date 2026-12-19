@@ -6,9 +6,9 @@ import ankol.mod.merger.api.ConflictResolver
 import ankol.mod.merger.api.PakVariantSelector
 import ankol.mod.merger.api.console.ConsoleAssetConflictResolver
 import ankol.mod.merger.api.console.ConsolePakVariantSelector
-import ankol.mod.merger.core.files.InMemoryArchiveFile
 import ankol.mod.merger.constants.ErrorLevel
 import ankol.mod.merger.core.files.ExtractedArchiveFile
+import ankol.mod.merger.core.files.InMemoryArchiveFile
 import ankol.mod.merger.domain.MergeContext
 import ankol.mod.merger.domain.MergingModInfo
 import ankol.mod.merger.mergers.MergerFactory
@@ -16,6 +16,7 @@ import ankol.mod.merger.rules.DeletionPolicy
 import ankol.mod.merger.rules.MergeRules
 import ankol.mod.merger.tools.*
 import ankol.mod.merger.tools.Localizations.t
+import ankol.mod.merger.tools.text.TextCodex
 import java.nio.file.Path
 import kotlin.io.path.Path
 import kotlin.io.path.createDirectories
@@ -169,7 +170,7 @@ class FileMergerEngine(
 
                         // Write merge result, in the vanilla file's encoding
                         val encoding = baseModManager.getFileEncoding(relPath) ?: fileCurrent.getEncoding()
-                        TextCodec.write(mergedOutputDir.resolve(relPath), mergedContent, encoding)
+                        TextCodex.write(mergedOutputDir.resolve(relPath), mergedContent, encoding)
 
                         this.mergedCount++
                         collectNodeStatistics(context)
@@ -285,7 +286,7 @@ class FileMergerEngine(
 
             // Write final merge result, in the vanilla file's encoding (or the first mod's when there is no vanilla file)
             val encoding = baseModManager.getFileEncoding(relPath) ?: fileSources.first().getEncoding()
-            TextCodec.write(mergedDir.resolve(relPath), accumulatedContent, encoding)
+            TextCodex.write(mergedDir.resolve(relPath), accumulatedContent, encoding)
 
             this.mergedCount++
             collectNodeStatistics(context)
